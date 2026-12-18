@@ -22,6 +22,13 @@
 #  before it on - then nothing is queued. A slot is only queued inside its `late` window; past that the cron backstop
 #  has it. One preconditioned slot: Analytics' 03:00 UTC run waits (up to `force` minutes) until all five books'
 #  Nightlies have committed, so the grades are computed on tonight's books.
+#  z218: TRAPP2-1 is disabled on GitHub (since 11-24) and runs on the owner's computer (the local runner, z211), so its
+#  Nightly never commits on GitHub - the commits API answers 403 and the book read as pending every night, holding the
+#  03:00 UTC Analytics run for the whole 6 h `force` (it committed ~0930 UTC on 12-09, 12-15, 12-17). Its Nightly is now
+#  read from the runner's manifest on the mirror (when the runner last changed data/history_manifest.json, which the
+#  Nightly rewrites), so Analytics still waits for TRAPP2-1 when the runner is on. When the runner itself is quiet
+#  (data/_runner/status.json, rewritten after every job, older than T21_QUIET) there is no Nightly coming: it isn't
+#  waited for, and the line says so. If TRAPP2-1 comes back on GitHub, its commits are read as before.
 #  Keep the table in step with each workflow's cron and gate.
 #
 #    python pipeline/ontime.py run     queue every due slot that hasn't started (a line per decision)
@@ -44,6 +51,13 @@ UTC = timezone.utc
 BOOKS = ("TRAPP2", "TRAPP2-1", "TRAPP2-2", "TRAPP2-3", "TRAPP2-4")
 LEAD = timedelta(minutes=10)          # a run created this long before a slot still counts for it
 NIGHTLY_MSG = "Nightly equities refresh"
+# z218: TRAPP2-1 - the local runner's manifest on the mirror (the same public bucket as t21_mirror.py; T21_MIRROR=off ->
+# GitHub only, T21_MIRROR=<base> -> another mirror)
+T21 = "TRAPP2-1"
+T21_MIRROR = "https://gixshznhazbnsnwzmyrr.supabase.co/storage/v1/object/public/mirror"
+T21_NIGHTLY_FILE = "data/history_manifest.json"   # rewritten by the runner's Nightly
+T21_RUNNER_FILE = "data/_runner/status.json"      # rewritten after every runner job (FX every 15 min, all week)
+T21_QUIET = timedelta(hours=2)
 
 
 def S(wf, at, tz="ET", days="trading", late=120, **kw):
@@ -266,17 +280,80 @@ def runs_of(wf):
     return _RUNS[wf]
 
 
-def nightlies_pending(slot, st):
+_T21 = {}
+
+
+def t21_manifest():
+    """z218: {repo path: datetime} - when TRAPP2-1's local runner last changed each file (its manifest on the mirror),
+    or None (mirror off / unreadable). Read once per process; gzip asked for (the mirror's egress is metered)."""
+    if "files" not in _T21:
+        _T21["files"] = None
+        b = (os.environ.get("T21_MIRROR") or T21_MIRROR).strip().rstrip("/")
+        if b.lower() not in ("", "off", "0", "none", "github"):
+            try:
+                import gzip
+                import urllib.request
+                req = urllib.request.Request(f"{b}/{T21}/main/data/_runner/manifest.json",
+                                             headers={"User-Agent": "valuatio-ontime", "Accept-Encoding": "gzip"})
+                with urllib.request.urlopen(req, timeout=45) as r:
+                    raw = r.read()
+                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+                        raw = gzip.decompress(raw)
+                doc = json.loads(raw.decode("utf-8"))
+                out = {}
+                for f in doc.get("files") or []:
+                    if isinstance(f, dict) and f.get("path") and f.get("t"):
+                        try:
+                            out[f["path"]] = datetime.fromisoformat(str(f["t"]).replace("Z", "+00:00")).astimezone(UTC)
+                        except ValueError:
+                            pass
+                _T21["files"] = out or None
+            except Exception as e:
+                print(f"::warning::ontime: can't read {T21}'s runner manifest ({str(e)[:100]})")
+    return _T21["files"]
+
+
+def t21_nightly(slot, now):
+    """z218: 'fresh' (the runner's Nightly ran since 6 h before the slot), 'quiet' (the runner itself is off - no Nightly
+    is coming), 'pending', or None (the manifest can't be read)."""
+    m = t21_manifest()
+    if not m:
+        return None
+    t = m.get(T21_NIGHTLY_FILE)
+    if t and t >= slot - timedelta(hours=6):
+        return "fresh"
+    r = m.get(T21_RUNNER_FILE)
+    if r is None or now - r > T21_QUIET:
+        return "quiet"
+    return "pending"
+
+
+def nightlies_pending(slot, st, now=None):
     """Books whose Nightly hasn't committed since 6 h before the slot (after the close). Unreadable counts as pending;
-    a book seen fresh is remembered for the slot (st), so later passes only ask about the rest."""
+    a book seen fresh is remembered for the slot (st), so later passes only ask about the rest. z218: TRAPP2-1 (on the
+    owner's computer) is read from its runner's manifest - not waited for while the runner is quiet."""
     owner = repo_full().split("/")[0] or "TheMostLocal"
     since = iso(slot - timedelta(hours=6))
+    now = now or now_utc()
     jq = f'[.[] | select(.commit.message | startswith("{NIGHTLY_MSG}"))] | length'
     pending = []
     for b in BOOKS:
         key = f"nightly:{b}@{iso(slot)}"
         if st.get(key):
             continue
+        if b == T21:
+            v = t21_nightly(slot, now)
+            if v == "fresh":
+                st.put(key, "fresh (local runner)")
+                continue
+            if v == "quiet":
+                print(f"ontime: {T21}'s local runner is quiet (its status file is over {int(T21_QUIET.total_seconds() // 3600)} h "
+                      f"old) - not waiting for its Nightly")
+                continue
+            if v == "pending":
+                pending.append(f"{b} (local runner)")
+                continue
+            # None: the manifest can't be read - try GitHub, in case the repository came back
         out, err = gh(["api", f"repos/{owner}/{b}/commits?path=data/master.json&since={since}&per_page=100", "--jq", jq])
         try:
             n = int((out or "").strip() or "0") if out is not None else -1
@@ -322,7 +399,7 @@ def cmd_run():
                 print(f"ontime: {e['wf']} {label(s)} already started {c.astimezone(ET):%H:%M} ET ({ev}{', ' + concl if concl else ''})")
                 continue
             if e.get("after") == "nightlies":
-                pend = nightlies_pending(s, st)
+                pend = nightlies_pending(s, st, now)
                 if pend and now < s + timedelta(minutes=e.get("force", e["late"])):
                     print(f"ontime: {e['wf']} {label(s)} waits for the Nightlies: {', '.join(pend)}")
                     continue
