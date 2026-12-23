@@ -30,7 +30,7 @@ jobs:
           set -e
           for f in append_intraday_snapshot.py build_history.py classify_regime.py cleanup_history_orphans.py \
                    compute_signals.py compute_transitions.py fetch_ceo_tracker.py fetch_company_facts.py \
-                   fetch_etf_holdings.py fetch_history.py fetch_intraday_bars.py fetch_quotes_fast.py company_identity.py \
+                   fetch_etf_holdings.py fetch_history.py fetch_intraday_bars.py fetch_quotes_fast.py company_identity.py feeds.py \
                    human_corrections.py intraday_loop.sh intraday_session.py merge_manifest.py \
                    alpaca_data.py supabase_live.py lib/__init__.py; do
             [ -f "pipeline/$f" ] || { echo "::error::missing pipeline/$f"; exit 1; }
@@ -38,6 +38,10 @@ jobs:
           for f in pipeline/*.py pipeline/lib/*.py; do python -m py_compile "$f" || { echo "::error::$f does not parse"; exit 1; }; done
           for f in pipeline/*.sh; do bash -n "$f" || { echo "::error::$f does not parse"; exit 1; }; done
           echo "TRAPP2-CORE: $(ls pipeline/*.py pipeline/*.sh pipeline/lib/*.py | wc -l) files, all present, all parse"
+      - name: The feed table (z273) - parses, and quotes / bars go through it exactly as before by default
+        run: |
+          python -c "import json; json.load(open('pipeline/feeds.json'))"
+          python tests/test_feeds.py
       - name: TRAPP2-1 updater (z271) - the tables match the payloads and every known version is classified
         run: |
           python -m py_compile t21/update.py t21/test_update.py t21/files/*.py

@@ -94,7 +94,41 @@ def frame_rows(frame):
 
 def download(tickers):
     """z158: Alpaca first (official SIP bars to 16 min ago + IEX since, hundreds of symbols per call) for US
-    stocks / ETFs; Yahoo for everything else and for anything Alpaca didn't return."""
+    stocks / ETFs; Yahoo for everything else and for anything Alpaca didn't return. z273: the order and the Alpaca
+    plan come from feeds.py (TRAPP2-CORE pipeline/feeds.json); what served what goes to data/intraday/feeds.json.
+    Without feeds.py: the fixed order below, as before."""
+    try:
+        import feeds
+    except Exception as e:
+        log(f"feeds.py unavailable ({type(e).__name__}) - Alpaca, then Yahoo")
+        return _download_fixed(tickers)
+    seen = {"eligible": 0, "keys": True}
+
+    def _alpaca(syms):
+        import alpaca_data
+        seen["eligible"] = sum(1 for t in syms if alpaca_data.eligible(t))
+        if not alpaca_data.enabled():
+            seen["keys"] = False
+            return {}
+        now = datetime.now(timezone.utc)
+        day0 = _et_now(now).replace(hour=4, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        got = alpaca_data.intraday(syms, day0, now)
+        got = {t: [[r[0], round(r[1], 6), round(r[2], 6), round(r[3], 6), round(r[4], 6), int(r[5])] for r in rows if r[4] > 0]
+               for t, rows in got.items() if rows}
+        got = {t: rows for t, rows in got.items() if rows}          # a symbol with no usable bar goes to the next source
+        log(f"Alpaca: 5-min bars for {len(got)} of {seen['eligible']} US symbols")
+        return got
+
+    out, info = feeds.serve("bars", tickers, {"alpaca": _alpaca, "yahoo": _yahoo_download}, log=log)
+    if not seen["keys"]:
+        info.setdefault("notes", {})["alpaca"] = "keys not set"
+    feeds.record("bars", info, eligible=seen["eligible"] if seen["keys"] else 0)
+    log(f"{feeds.describe('bars')} · served {info['served']}" + (f" · {info['missing']} without bars" if info["missing"] else ""))
+    return out
+
+
+def _download_fixed(tickers):
+    """The order before z273 (Alpaca, then Yahoo) - used only when feeds.py can't be imported."""
     out = {}
     try:
         import alpaca_data
