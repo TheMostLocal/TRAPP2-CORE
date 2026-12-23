@@ -5,6 +5,9 @@
 # books' copies as they are - committing a file CORE overlays into a book while its loop runs leaves that file "locally
 # changed" in the running job, so its merges, and with them its pushes, fail until the job ends).
 # z181: on a push conflict a master the Nightly rebuilt meanwhile wins over this pass's quote refresh (see commit_push).
+# z279: z189's rule above was a request; the loop now copes - a merged book PR that touches a file CORE overlays no longer
+# stops this job's pushes (pipeline_to_head / sync_origin below), a sync that fails is logged, and a job whose pushes
+# failed ends red.
 # z189: the loop also STARTS THIS BOOK'S SCHEDULED WORKFLOWS ON TIME (pipeline/ontime.py - the Nightly at its own cron
 # time on trading-day evenings, the mid-day regime refresh, TRAPP2-1's extras / Fed / quad / trade / nowcast): GitHub
 # starts this account's crons 6-7 h late. Every sleep wakes for those slots (nap); a Friday / holiday-eve job stays up to
@@ -50,6 +53,46 @@ core_overlay() {
     [ "$(basename "$f")" = "intraday_loop.sh" ] && continue
     cp -r "$f" pipeline/
   done
+}
+
+# z279: THE OVERLAY MUST NOT BLOCK A SYNC. It leaves this book's tracked pipeline/ files changed (and CORE-only files
+# untracked) in the working tree, so a merge from origin that touches one of them aborted ('your local changes would be
+# overwritten by merge') - silently (2>/dev/null || true). 2026-12-23: the books' PRs #6-#8 (pipeline/fetch_history.py)
+# were merged at 12:54-12:59 ET while every loop ran; each pass after that committed, was rejected five times and gave
+# up, and the books' GitHub data (master, the tape, the bars) stood still until the job ended - TRAPP2 12:45-16:16 ET,
+# TRAPP2-2 / -3 to ~16:35 / 16:40, TRAPP2-4 to 13:54 (a new job). The bot could trade 175 of its 2,497 quotes at 13:35 ET.
+# Before a sync the book's own pipeline/ goes back to HEAD - git writes a new file, so bash keeps reading its open copy
+# of this script - and the overlay is re-applied after it.
+pipeline_to_head() {
+  git checkout -q -- pipeline/ 2>/dev/null || true
+  git clean -qfd -- pipeline/ 2>/dev/null || true
+}
+# The last resort when no merge can be made: origin as it is, with this pass's OWN files on top - the same "ours wins for
+# OUR files", and z181's rule (a master the remote rebuilt since the merge base is kept).
+own_over_origin() {
+  local base=$1 msg=$2 mine f
+  mine=$(git rev-parse HEAD)
+  git merge --abort 2>/dev/null || true
+  git reset -q --hard "origin/$BRANCH" || return 1
+  for f in $OWN; do
+    case "$f" in data/master.json|data/master.csv)
+      if [ -n "$base" ] && ! git diff --quiet "$base" "origin/$BRANCH" -- "$f" 2>/dev/null; then continue; fi ;;
+    esac
+    git checkout "$mine" -- "$f" 2>/dev/null || true
+  done
+  for f in $OWN; do [ -e "$f" ] && git add -A "$f"; done
+  git diff --staged --quiet || git commit -q -m "$msg (over origin/$BRANCH) [skip ci]"
+  echo "this pass's files put over origin/$BRANCH (no merge could be made)"
+}
+# Bring this checkout up to origin between passes: the book's pipeline/ back first, a failure said, the overlay after.
+sync_origin() {
+  local out
+  pipeline_to_head
+  if ! out=$(git pull -q --no-rebase -X ours origin "$BRANCH" 2>&1); then
+    [ -f .git/MERGE_HEAD ] && git merge --abort 2>/dev/null
+    echo "::warning::sync with origin/$BRANCH failed: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"
+  fi
+  core_overlay
 }
 
 # nothing is local yet, so this is a plain fast-forward (reset to the fetched tip as a fallback)
@@ -173,6 +216,7 @@ drain_slots() {
   done
 }
 
+PUSH_FAILED_PASSES=0
 commit_push() {
   OWN="data/master.csv data/master.json data/intraday data/bars data/signals.json data/regime_current.json data/regime_history.json"
   for f in $OWN; do [ -e "$f" ] && git add -A "$f"; done          # one missing path must not block the rest
@@ -183,7 +227,11 @@ commit_push() {
     echo "push rejected - reconciling (ours wins for OUR files)"
     git fetch -q origin "$BRANCH"
     base=$(git merge-base HEAD "origin/$BRANCH" 2>/dev/null || true)
-    git merge -X ours "origin/$BRANCH" --no-edit -q 2>/dev/null || true
+    pipeline_to_head                                            # z279: the overlay must not abort the merge
+    if ! out=$(git merge -X ours "origin/$BRANCH" --no-edit -q 2>&1) && [ ! -f .git/MERGE_HEAD ]; then
+      echo "::warning::merge with origin/$BRANCH failed: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"
+      own_over_origin "$base" "$1"
+    fi
     if [ -f .git/MERGE_HEAD ]; then
       for f in $OWN; do [ -e "$f" ] && git checkout --ours -- "$f" 2>/dev/null; done
       for f in $OWN; do [ -e "$f" ] && git add -A "$f"; done
@@ -204,9 +252,11 @@ commit_push() {
         echo "the remote rebuilt$took while this pass ran - kept theirs (quotes re-applied next pass)"
       fi
     fi
+    core_overlay                                                # z279: the rest of this pass runs CORE's scripts
     sleep $((k * 2))
   done
-  echo "::warning::push failed after 5 attempts this pass"
+  PUSH_FAILED_PASSES=$((PUSH_FAILED_PASSES + 1))
+  echo "::warning::push failed after 5 attempts this pass ($PUSH_FAILED_PASSES so far in this job)"
 }
 
 # z168: between sessions the loop keeps itself alive instead of waiting for GitHub's scheduler (which started only a
@@ -240,9 +290,8 @@ while :; do
   if [ -n "$EVENT" ]; then event_pass; else one_pass; fi
   EVENT=""
   ontime_run                                                  # z189: any of this book's workflows due now
-  # keep the checkout current so the next pass builds on what's on GitHub
-  git pull -q --no-rebase -X ours origin "$BRANCH" 2>/dev/null || true
-  core_overlay
+  # keep the checkout current so the next pass builds on what's on GitHub (z279: sync_origin - never blocked by the overlay)
+  sync_origin
   now=$(date +%s)
   if [ "$i" -ge "$MAX" ]; then echo "max passes reached"; break; fi
   why=""
@@ -268,3 +317,8 @@ while :; do
   nap "$wait"
 done
 echo "intraday loop done: $i pass(es)"
+# z279: a job whose pushes failed ends red - 12-23's ran green through 3.5 hours of rejected pushes
+if [ "$PUSH_FAILED_PASSES" -gt 0 ]; then
+  echo "::error::pushes failed in $PUSH_FAILED_PASSES of $i pass(es) - this book's GitHub data (master, tape, bars) lagged; see the warnings above"
+  exit 1
+fi
