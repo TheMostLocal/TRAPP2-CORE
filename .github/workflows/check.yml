@@ -38,6 +38,8 @@ jobs:
           for f in pipeline/*.py pipeline/lib/*.py; do python -m py_compile "$f" || { echo "::error::$f does not parse"; exit 1; }; done
           for f in pipeline/*.sh; do bash -n "$f" || { echo "::error::$f does not parse"; exit 1; }; done
           echo "TRAPP2-CORE: $(ls pipeline/*.py pipeline/*.sh pipeline/lib/*.py | wc -l) files, all present, all parse"
+      - name: The intraday loop's syncs (z279) - a book PR on a file CORE overlays never stops a job's pushes
+        run: bash tests/test_loop_sync.sh
       - name: The feed table (z273) - parses, and quotes / bars go through it exactly as before by default
         run: |
           python -c "import json; json.load(open('pipeline/feeds.json'))"

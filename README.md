@@ -21,6 +21,15 @@ z239 changed the books' `human_corrections.py` (XTRAPP read through the API with
 copy, so every intraday pass ran the pre-z239 file until z271. Keep the shared scripts here equal to the books' newest
 (`human_corrections.py`, `fetch_history.py`, `fetch_company_facts.py` + `company_identity.py` are as of z271).
 
+**Merging a book PR while its loop runs (z279).** The overlay leaves the book's own copies of those scripts changed in the
+running job. Until z279 a merge on GitHub that touched one of them (12-23, 12:54-12:59 ET: the books' PRs #6-#8,
+`pipeline/fetch_history.py`) made every later sync of that job abort silently: each pass was rejected five times and the
+book's GitHub data stood still until the job ended - TRAPP2 12:45-16:16 ET. Now `intraday_loop.sh` puts the book's
+`pipeline/` back before each sync and the overlay after it (`pipeline_to_head`, `sync_origin`), says when a sync fails,
+lands the pass over origin when no merge can be made (`own_over_origin`), and ends the job red when any pass's push
+failed. `tests/test_loop_sync.sh` rebuilds the 12-23 case. Merging mid-session is safe again; the change takes effect at
+each book's next intraday job.
+
 ## TRAPP2-1 (z271) — `t21/`
 
 GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,
