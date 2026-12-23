@@ -44,3 +44,19 @@ python3 "$(find ~/valuatio -maxdepth 4 -path '*/t21/update.py' 2>/dev/null | hea
 - `t21/test_update.py` — run by `check.yml`: every payload is the version named, every `from` is a known book version,
   and **every known version of an updated script is classified** - a build that changes a shared script adds its new
   `to` (and moves the old one into `from`) or this check goes red.
+
+## Data inputs as swappable adapters (z273, build order #23)
+
+`pipeline/feeds.json` is THE switch for where every book's quotes and 5-minute bars come from - TRAPP2, -2, -3, -4 on
+GitHub and TRAPP2-1 on the laptop runner (their intraday job copies `pipeline/` over the book's own). Each input has an
+order of sources (`alpaca`, `yahoo`), a maximum age, and the fallback is simply the next source in the order.
+`pipeline/feeds.py` reads it (most specific first: env `FEEDS_QUOTES` / `FEEDS_BARS` / `ALPACA_PLAN` > the book's
+`config/feeds.json` > this file > built-in defaults = the behaviour before z273), and every pass writes what served
+what to the book's `data/intraday/feeds.json` (served counts per source, errors, whether the fallback carried it, the
+Alpaca plan and its delay).
+
+- **Alpaca's paid real-time plan:** set `providers.alpaca.plan` to `"sip"` here (SIP to now, latest trade from SIP, no
+  16-minute delay, no IEX request) - one line, merged once, every book follows at its next intraday start.
+- **A source out for a while:** drop it from an input's `order` (e.g. `["yahoo"]`).
+- **Not in this chip:** the nightly full fetch (`fetch_data.py`, book-specific), daily history (`fetch_history.py`),
+  filings / fundamentals (TRAPP2-ANALYTICS, SEC first already), macro (TRAPP2-1, FRED) and QUANT (its own `QUANT_FEED`).

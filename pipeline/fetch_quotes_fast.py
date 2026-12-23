@@ -89,7 +89,37 @@ def bars_for(frame, ticker, single):
 
 def download(tickers):
     """z158: Alpaca first (official, hundreds of symbols per call) for US stocks / ETFs; Yahoo for the rest
-    and for anything Alpaca didn't return."""
+    and for anything Alpaca didn't return. z273: the order and the Alpaca plan come from feeds.py (TRAPP2-CORE
+    pipeline/feeds.json - the one switch); what served what goes to data/intraday/feeds.json. Without feeds.py:
+    the fixed order below, as before."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import feeds
+    except Exception as e:
+        log(f"  feeds.py unavailable ({type(e).__name__}) - Alpaca, then Yahoo")
+        return _download_fixed(tickers)
+    seen = {"eligible": 0, "keys": True}
+
+    def _alpaca(syms):
+        import alpaca_data
+        seen["eligible"] = sum(1 for t in syms if alpaca_data.eligible(t))
+        if not alpaca_data.enabled():
+            seen["keys"] = False
+            return {}
+        got = alpaca_data.daily(syms)
+        log(f"  Alpaca: {len(got)} of {seen['eligible']} US symbols")
+        return got
+
+    frames, info = feeds.serve("quotes", tickers, {"alpaca": _alpaca, "yahoo": _yahoo_download}, log=log)
+    if not seen["keys"]:
+        info.setdefault("notes", {})["alpaca"] = "keys not set"
+    feeds.record("quotes", info, eligible=seen["eligible"] if seen["keys"] else 0)
+    log(f"  {feeds.describe('quotes')} · served {info['served']}" + (f" · {info['missing']} not priced" if info["missing"] else ""))
+    return frames
+
+
+def _download_fixed(tickers):
+    """The order before z273 (Alpaca, then Yahoo) - used only when feeds.py can't be imported."""
     frames = {}
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))

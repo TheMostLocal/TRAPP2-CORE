@@ -10,6 +10,9 @@
 #                         ago + IEX for the last 16 minutes)
 #  Symbols in Yahoo form in and out (BRK-B <-> BRK.B). Anything Alpaca doesn't return is simply absent -
 #  the caller falls back to Yahoo for those. Keys: ALPACA_KEY_ID / ALPACA_SECRET_KEY (repo secrets).
+#  z273: the plan comes from feeds.py (TRAPP2-CORE pipeline/feeds.json, ALPACA_PLAN): "free" = the rule above (SIP to
+#  16 min ago, IEX since and for the latest trade); "sip" (a paid real-time plan) = SIP to now, the latest trade from
+#  SIP, no IEX request. Without feeds.py it is the free plan, as before.
 # ============================================================
 import json
 import os
@@ -94,17 +97,27 @@ def _ts(s):
     return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
 
 
+def plan():
+    """{'plan', 'sipDelayMin', 'latest'} from feeds.py - the free plan (16, 'iex') when it can't be read."""
+    try:
+        import feeds
+        return feeds.alpaca()
+    except Exception:
+        return {"plan": "free", "sipDelayMin": 16, "latest": "iex"}
+
+
 def daily(symbols, now=None):
     now = now or datetime.now(timezone.utc)
     syms = [s for s in symbols if eligible(s)]
     if not (enabled() and syms):
         return {}
-    end = (now - timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pl = plan()
+    end = (now - timedelta(minutes=pl["sipDelayMin"])).strftime("%Y-%m-%dT%H:%M:%SZ")
     start = (now - timedelta(days=9)).strftime("%Y-%m-%dT00:00:00Z")
     bars = _bars(syms, "1Day", start, end, "sip")
     snap = {}
     try:
-        snap = _snapshots(syms, "iex")
+        snap = _snapshots(syms, pl["latest"])
     except Exception:
         pass
     out = {}
@@ -124,19 +137,21 @@ def daily(symbols, now=None):
 
 
 def intraday(symbols, day_start_utc, now=None):
-    """Today's 5-minute bars from 0400 ET: SIP up to 16 min ago, IEX after that."""
+    """Today's 5-minute bars from 0400 ET: SIP up to 16 min ago, IEX after that (z273: per the plan - see plan())."""
     now = now or datetime.now(timezone.utc)
     syms = [s for s in symbols if eligible(s)]
     if not (enabled() and syms):
         return {}
-    cut = now - timedelta(minutes=16)
+    pl = plan()
+    cut = now - timedelta(minutes=pl["sipDelayMin"])
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     sip = _bars(syms, "5Min", day_start_utc.strftime(fmt), cut.strftime(fmt), "sip") if cut > day_start_utc else {}
     iex = {}
-    try:
-        iex = _bars(syms, "5Min", max(cut, day_start_utc).strftime(fmt), now.strftime(fmt), "iex")
-    except Exception:
-        pass
+    if pl["sipDelayMin"] > 0:                                   # z273: a real-time SIP plan has no gap to fill
+        try:
+            iex = _bars(syms, "5Min", max(cut, day_start_utc).strftime(fmt), now.strftime(fmt), pl["latest"])
+        except Exception:
+            pass
     out = {}
     for s in set(sip) | set(iex):
         seen, rows = set(), []

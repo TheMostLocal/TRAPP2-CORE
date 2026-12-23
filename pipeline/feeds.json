@@ -1,0 +1,12 @@
+{
+ "version": "z273",
+ "note": "THE switch for every book's quotes and 5-minute bars - TRAPP2, TRAPP2-2, TRAPP2-3, TRAPP2-4 on GitHub and TRAPP2-1 on the laptop runner (their intraday job copies TRAPP2-CORE pipeline/ over the book's own). Change it here, merge, and each book's next intraday start uses it. Alpaca's paid real-time plan: providers.alpaca.plan = \"sip\" (consolidated real time, no 16-minute SIP delay, the latest trade from SIP). A source out for a while: drop it from an input's order, e.g. [\"yahoo\"]. One book alone: its config/feeds.json; one run: env FEEDS_QUOTES / FEEDS_BARS / ALPACA_PLAN. QUANT keeps its own switch (QUANT_FEED). What served what: each book's data/intraday/feeds.json.",
+ "providers": {
+  "alpaca": {"plan": "free", "what": "official US stock / ETF data; free plan = consolidated (SIP) to 16 min ago + IEX for the last minutes and the latest trade"},
+  "yahoo": {"what": "everything else (indices, FX, futures, crypto, foreign listings) and any symbol Alpaca didn't return; delay varies by exchange"}
+ },
+ "inputs": {
+  "quotes": {"order": ["alpaca", "yahoo"], "maxAgeMin": 20, "what": "each symbol's daily bar in the 15-minute pass (fetch_quotes_fast.py)"},
+  "bars": {"order": ["alpaca", "yahoo"], "maxAgeMin": 20, "what": "today's 5-minute bars from 0400 ET (fetch_intraday_bars.py)"}
+ }
+}
