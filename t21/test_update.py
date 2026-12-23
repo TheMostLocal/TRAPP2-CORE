@@ -290,5 +290,130 @@ class TestInventoryParts(unittest.TestCase):
                     os.environ["HOME"] = old
 
 
+STEP_SHAPE = {"jobs": {
+    "nightly": {"at": ["00:30"], "tz": "UTC", "steps": [{"run": "pipeline/fetch_data.py"},
+                                                         {"run": "pipeline/human_corrections.py master"}]},
+    "fed-monitor": {"steps": [{"run": "pipeline/fetch_fed_monitor.py", "keys": ["FRED_API_KEY"],
+                               "secrets_as": {"FED_API_KEY": "FRED_API_KEY"}}]},
+    "company-facts": {"steps": [{"run": "pipeline/fetch_company_facts.py", "keys": ["SEC_USER_AGENT"]}]},
+    "intraday": {"lane": "quotes", "steps": [{"run": "pipeline/fetch_quotes_fast.py", "keys": ["ALPACA_KEY_ID"]},
+                                             {"run": "pipeline/human_corrections.py master", "env": {"X_Y": "1"}}]}}}
+JOB_SHAPE = {"jobs": [
+    {"name": "nightly", "steps": ["pipeline/fetch_data.py", "pipeline/human_corrections.py master"]},
+    {"name": "fed-monitor", "keys": ["FRED_API_KEY"], "steps": ["pipeline/fetch_fed_monitor.py"]}]}
+
+
+class TestGrant(unittest.TestCase):
+    def test_plan_step_level(self):
+        (F, plan), why = U.grant_plan(STEP_SHAPE, "PRIVATE_READ_TOKEN")
+        self.assertEqual(F, "keys")
+        self.assertEqual([(j, "/".join(map(str, p)), w) for j, p, w in plan],
+                         [("nightly", "jobs/nightly/steps/1", "add"), ("company-facts", "jobs/company-facts/steps/0", "add"),
+                          ("intraday", "jobs/intraday/steps/1", "add")])
+
+    def test_plan_job_level(self):
+        (F, plan), why = U.grant_plan(JOB_SHAPE, "PRIVATE_READ_TOKEN")
+        self.assertEqual((F, [(j, w) for j, _, w in plan]), ("keys", [("nightly", "add")]))
+
+    def test_plan_stops_when_unclear(self):
+        two = json.loads(json.dumps(STEP_SHAPE))
+        two["jobs"]["fed-monitor"]["steps"][0]["secrets"] = ["FRED_API_KEY"]
+        self.assertIsNone(U.grant_plan(two, "PRIVATE_READ_TOKEN")[0])
+        mixed = json.loads(json.dumps(STEP_SHAPE))
+        mixed["jobs"]["nightly"]["steps"] = ["pipeline/human_corrections.py master"]
+        res, why = U.grant_plan(mixed, "PRIVATE_READ_TOKEN")
+        self.assertIsNone(res)
+        self.assertIn("plain string step", why)
+
+    def _sandbox(self, doc, keyline="PRIVATE_READ_TOKEN=github_pat_SECRET\n"):
+        s = Sandbox()
+        (s.runner / "jobs.json").write_text(json.dumps(doc, indent=2) + "\n")
+        if keyline is not None:
+            (s.runner.parent / "trapp2-1.env").write_text(keyline)
+        return s
+
+    def test_grant_needs_the_key_first(self):
+        s = self._sandbox(STEP_SHAPE, keyline="FRED_API_KEY=abc\n")
+        try:
+            before = (s.runner / "jobs.json").read_bytes()
+            out = []
+            self.assertFalse(U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", True, "S1", log=out.append,
+                                     check=lambda r: (True, "")))
+            self.assertIn("doesn't set PRIVATE_READ_TOKEN", " ".join(out))
+            self.assertEqual((s.runner / "jobs.json").read_bytes(), before)
+        finally:
+            s.close()
+
+    def test_grant_check_only_then_apply_then_undo(self):
+        s = self._sandbox(STEP_SHAPE)
+        try:
+            before = (s.runner / "jobs.json").read_bytes()
+            out = []
+            self.assertFalse(U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", False, "S1", log=out.append))
+            self.assertEqual((s.runner / "jobs.json").read_bytes(), before, "check only changes nothing")
+            calls = []
+            ok = U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", True, "S2", log=out.append,
+                         check=lambda r: (calls.append(1) or True, ""))
+            self.assertTrue(ok)
+            self.assertEqual(len(calls), 2, "the runner is asked before and after")
+            doc = json.loads((s.runner / "jobs.json").read_text())
+            self.assertEqual(doc["jobs"]["nightly"]["steps"][1]["keys"], ["PRIVATE_READ_TOKEN"])
+            self.assertEqual(doc["jobs"]["intraday"]["steps"][1]["keys"], ["PRIVATE_READ_TOKEN"])
+            self.assertEqual(doc["jobs"]["company-facts"]["steps"][0]["keys"], ["SEC_USER_AGENT", "PRIVATE_READ_TOKEN"])
+            self.assertEqual(doc["jobs"]["fed-monitor"], STEP_SHAPE["jobs"]["fed-monitor"], "other jobs untouched")
+            self.assertNotIn("SECRET", (s.runner / "jobs.json").read_text())
+            self.assertTrue(U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", True, "S3", log=out.append,
+                                    check=lambda r: (True, "")), "a second grant finds it done")
+            U.undo(s.repo, "S2", log=out.append, runner=s.runner)
+            self.assertEqual((s.runner / "jobs.json").read_bytes(), before)
+        finally:
+            s.close()
+
+    def test_grant_put_back_when_the_runner_refuses(self):
+        s = self._sandbox(STEP_SHAPE)
+        try:
+            before = (s.runner / "jobs.json").read_bytes()
+            seq = iter([(True, ""), (False, "jobs.json: unknown field")])
+            out = []
+            self.assertFalse(U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", True, "S4", log=out.append,
+                                     check=lambda r: next(seq)))
+            self.assertEqual((s.runner / "jobs.json").read_bytes(), before)
+            self.assertIn("put back", " ".join(out))
+            seq0 = iter([(False, "broken already")])
+            self.assertFalse(U.grant(s.repo, s.runner, "PRIVATE_READ_TOKEN", True, "S5", log=out.append,
+                                     check=lambda r: next(seq0)))
+            self.assertEqual((s.runner / "jobs.json").read_bytes(), before)
+        finally:
+            s.close()
+
+    def test_outline_keeps_shape_not_values(self):
+        doc = {"jobs": {"supabase-t21": {"at": ["*:20"], "days": "trading,thu", "dom": [5, 16],
+                                         "steps": [{"run": "ext:TRAPP2-ANALYTICS/pipeline/sync_analytics_to_supabase.py --only t21",
+                                                    "keys": ["SUPABASE_URL"], "env": {"T21_DATA_DIR": "{repo}/data"},
+                                                    "note": "eyJhbGciOiJIUzI1NiJ9.something.secretish"}]}}}
+        o = U.outline(doc)
+        st = o["jobs"]["supabase-t21"]["steps"][0]
+        self.assertEqual(st["run"], "ext:TRAPP2-ANALYTICS/pipeline/sync_analytics_to_supabase.py …")
+        self.assertEqual(st["keys"], ["SUPABASE_URL"])
+        self.assertEqual(st["env"], {"T21_DATA_DIR": "…"})
+        self.assertEqual(st["note"], "…")
+        self.assertEqual(o["jobs"]["supabase-t21"]["at"], ["*:20"])
+        self.assertEqual(o["jobs"]["supabase-t21"]["days"], "trading,thu")
+        self.assertEqual(o["jobs"]["supabase-t21"]["dom"], [5, 16])
+
+    def test_history_newest_only_vs_older(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            h = repo / "data" / "history"
+            h.mkdir(parents=True)
+            rows = [{"date": f"2026-12-{d:02d}", "close": 10.0 + d} for d in range(1, 20)]
+            (h / "^GSPC.json").write_text(json.dumps(rows + [{"date": "2026-12-22", "close": None}]))
+            old = rows[:15] + [{"date": "2026-12-16", "close": None}] + rows[16:]
+            (h / "MOEX.ME.json").write_text(json.dumps(old))
+            out = U.history_scan(repo)
+            self.assertEqual((out["withNullClose"], out["newestOnly"]), (2, 1))
+            self.assertEqual(out["older"], [{"file": "MOEX.ME.json", "dates": ["2026-12-16"]}])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

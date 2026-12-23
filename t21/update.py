@@ -12,6 +12,7 @@
 #      python3 update.py --apply         replace the scripts that are behind (the old copies are kept)
 #      python3 update.py --undo [STAMP]  put back the copies kept by the last (or that) --apply
 #      python3 update.py --diff FILE     what --apply would change in one file, e.g. pipeline/fetch_history.py
+#      python3 update.py --grant NAME    which runner jobs.json entries would get the key NAME (with --apply: give it)
 #
 #  Rules (t21/updates.json):
 #    - a TRAPP2-1 script is replaced only when it is byte-for-byte a version the GitHub books carried ('from': git blob
@@ -27,6 +28,13 @@
 #  runner's key file sets PRIVATE_READ_TOKEN (yes / no - never the value), and the runner's jobs by name with the
 #  scripts and key NAMES they use. No paths outside the two repositories, no values. The runner publishes it with
 #  the rest of data/ (at 0340 ET, or now with `valuatio publish`), so the build chats can read TRAPP2-1's code state.
+#  z272 - the inventory also carries jobs.json's outline (its structure with every value that isn't a script path, a key
+#  name, a number, a time or a short word replaced by "…"), and history nulls are split into the newest session's (the
+#  next fetch_history run fills them) and older ones (Yahoo has no close for them). --grant NAME gives a key from the
+#  runner's key file to the jobs that apply the XTRAPP corrections (human_corrections.py, fetch_company_facts.py,
+#  intraday_loop.sh): only when the key file sets NAME, only where jobs.json's own key lists live (it stops when that
+#  isn't clear), the runner's own `jobs` command must accept the file before and after (else it is put back), the old
+#  jobs.json is kept with the other copies and --undo puts it back. Then restart the runner so it reads it.
 #  Options: --repo PATH (default $T21_REPO or ~/valuatio/TRAPP2-1), --runner PATH (default $T21_RUNNER or
 #  ~/valuatio/runner), --no-inventory, --json (print the inventory). Stdlib only; Python 3.8+.
 # ============================================================
@@ -45,7 +53,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "z271"
+VERSION = "z272"
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parent
 BACKUP_DIR = ".t21-backup"
@@ -53,6 +61,7 @@ INVENTORY = "data/code_inventory.json"
 SCRIPT_RE = re.compile(r"(?:ext:[A-Za-z0-9_.-]+/)?(?:pipeline|quant|scripts|tests)/[A-Za-z0-9_./-]+\.(?:py|sh)")
 KEY_NAME_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")          # FRED_API_KEY - names only: always an underscore
 CORRECTIONS = ("human_corrections.py", "intraday_loop.sh", "fetch_company_facts.py")
+WORD_RE = re.compile(r"\d{1,2}:\d{2}|\*:\d{2}|[A-Za-z][A-Za-z-]{0,19}(?:,[A-Za-z][A-Za-z-]{0,19})*")  # times, tz, days, lanes
 
 
 # ---------------------------------------------------------------- small helpers
@@ -254,7 +263,7 @@ def apply(repo, core, updates, rows, stamp, log=print):
     return rows, None
 
 
-def undo(repo, stamp=None, log=print):
+def undo(repo, stamp=None, log=print, runner=None):
     """Put back the files kept by one --apply (the newest, or STAMP). A file changed since that --apply is left alone."""
     root = repo / BACKUP_DIR
     sets = sorted(p for p in root.glob("*") if (p / "backup.json").is_file()) if root.is_dir() else []
@@ -270,7 +279,12 @@ def undo(repo, stamp=None, log=print):
         return []
     out = []
     for ent in man.get("files", []):
-        dst = repo / ent["file"]
+        base = runner if ent.get("root") == "runner" else repo
+        if base is None:
+            log(f"  - {ent['file']}: the runner folder isn't known - left as it is")
+            out.append((ent["file"], "skipped"))
+            continue
+        dst = base / ent["file"]
         cur = blob_id(dst.read_bytes()) if dst.is_file() else None
         if cur != ent["after"]:
             log(f"  - {ent['file']}: changed since {bdir.name} - left as it is")
@@ -281,7 +295,7 @@ def undo(repo, stamp=None, log=print):
             dst.unlink()
             log(f"  ↩ {ent['file']}: removed (it was added; a copy is in {BACKUP_DIR}/{bdir.name}/added/)")
         else:
-            src = bdir / ent["file"]
+            src = bdir / ("runner" if ent.get("root") == "runner" else "") / ent["file"]
             write_atomic(dst, src.read_bytes(), dst.stat().st_mode & 0o777)
             log(f"  ↩ {ent['file']} → {short(ent['before'])}")
         out.append((ent["file"], "restored"))
@@ -322,17 +336,23 @@ def _finite(x):
 
 def history_scan(repo, limit=20):
     """History files whose newest rows have a row with no close (z269's bug), and how many newest closes came from
-    the day tape (z269's fill, src: tape)."""
+    the day tape (z269's fill, src: tape). z272: 'newestOnly' = the only null is the file's newest row (the next
+    fetch_history run fills it); 'older' = a null before that (Yahoo has had no close for it)."""
     hdir = repo / "data" / "history"
     files = sorted(hdir.glob("*.json")) if hdir.is_dir() else []
-    bad, tape = [], 0
+    bad, tape, newest_only, older = [], 0, 0, []
     for p in files:
         rows = tail_rows(p)
         nulls = [r.get("date") for r in rows if not _finite(r.get("close"))]
         tape += sum(1 for r in rows if r.get("src") == "tape")
         if nulls:
             bad.append({"file": p.name, "dates": nulls[-3:]})
-    return {"files": len(files), "withNullClose": len(bad), "examples": bad[:limit], "tapeRows": tape}
+            if rows and nulls == [rows[-1].get("date")]:
+                newest_only += 1
+            else:
+                older.append({"file": p.name, "dates": [d for d in nulls if d != rows[-1].get("date")][-3:]})
+    return {"files": len(files), "withNullClose": len(bad), "newestOnly": newest_only, "older": older[:limit],
+            "examples": bad[:limit], "tapeRows": tape}
 
 
 def walk_jobs(doc):
@@ -389,6 +409,186 @@ def key_file_has(runner, name="PRIVATE_READ_TOKEN"):
     return found, has
 
 
+def outline(x, depth=0):
+    """jobs.json's shape without its values: script paths, key names, numbers, booleans, times and short words stay;
+    every other string becomes "…" (jobs.json holds no keys - they are in the key file - but nothing else is copied)."""
+    if depth > 12:
+        return "…"
+    if isinstance(x, dict):
+        return {str(k)[:48]: outline(v, depth + 1) for k, v in list(x.items())[:60]}
+    if isinstance(x, list):
+        return [outline(v, depth + 1) for v in x[:30]]
+    if x is None or isinstance(x, (bool, int, float)):
+        return x
+    if isinstance(x, str):
+        m = SCRIPT_RE.search(x)
+        if m:
+            return m.group(0) + (" …" if x.strip() != m.group(0) else "")
+        if (KEY_NAME_RE.match(x) and len(x) <= 48) or WORD_RE.fullmatch(x):
+            return x
+        return "…"
+    return "…"
+
+
+def _dicts(x, path=()):
+    if isinstance(x, dict):
+        yield path, x
+        for k, v in x.items():
+            yield from _dicts(v, path + (k,))
+    elif isinstance(x, list):
+        for i, v in enumerate(x):
+            yield from _dicts(v, path + (i,))
+
+
+def _own_scripts(d):
+    """Scripts a dict names in its own string values (a step like {"run": "pipeline/x.py", "keys": [...]})."""
+    return [m for v in d.values() if isinstance(v, str) for m in SCRIPT_RE.findall(v)]
+
+
+def _listed_scripts(d):
+    """Scripts a dict names in its own lists of strings (a job like {"steps": ["pipeline/x.py", ...]})."""
+    return [m for v in d.values() if isinstance(v, list) for s in v if isinstance(s, str) for m in SCRIPT_RE.findall(s)]
+
+
+def _job_items(doc):
+    """[(name, path, job)] the same way walk_jobs reads jobs.json."""
+    base = ()
+    if isinstance(doc, dict) and isinstance(doc.get("jobs"), (dict, list)):
+        doc, base = doc["jobs"], ("jobs",)
+    if isinstance(doc, dict):
+        return [(str(k), base + (k,), v) for k, v in doc.items() if isinstance(v, dict)]
+    if isinstance(doc, list):
+        return [(str(j.get("name") or j.get("id") or f"#{i}"), base + (i,), j) for i, j in enumerate(doc) if isinstance(j, dict)]
+    return []
+
+
+def grant_plan(doc, name, targets=CORRECTIONS):
+    """Where NAME goes so the jobs that apply the XTRAPP corrections get it: (field, [(job, path, 'add' | 'has')]) or
+    (None, why). The field is the one jobs.json already uses for key lists (one name, or it stops); the level is where
+    those lists already live - beside a step's own script ({"run": …, "keys": […]}) or on the job. It stops when a
+    target sits where no key list can go (e.g. a plain string step while the lists live on steps)."""
+    fields = {}
+    for _, d in _dicts(doc):
+        for k, v in d.items():
+            if isinstance(v, list) and v and all(isinstance(s, str) and KEY_NAME_RE.match(s) for s in v):
+                fields[k] = fields.get(k, 0) + 1
+    if len(fields) != 1:
+        return None, f"jobs.json keeps key lists under {sorted(fields) or 'no field'} - not one clear place"
+    F = next(iter(fields))
+    holders = [d for _, d in _dicts(doc) if isinstance(d.get(F), list)]
+    step_level = all(_own_scripts(d) for d in holders)
+    job_level = not any(_own_scripts(d) for d in holders)
+    if not (step_level or job_level):
+        return None, f"'{F}' lists sit both on steps and on jobs - not one clear place"
+    plan = []
+    for jname, jpath, job in _job_items(doc):
+        if step_level:
+            units = [(jpath + p, d) for p, d in _dicts(job) if any(s.endswith(targets) for s in _own_scripts(d))]
+            strays = [s for s in _listed_scripts(job) if s.endswith(targets)]
+            for _, d in _dicts(job):
+                strays += [s for s in _listed_scripts(d) if s.endswith(targets)] if d is not job else []
+            if strays and not units:
+                return None, f"job '{jname}' runs {strays[0]} as a plain string step - add {name} there by hand"
+        else:
+            named = _own_scripts(job) + _listed_scripts(job) + [s for _, d in _dicts(job) for s in _own_scripts(d)]
+            units = [(jpath, job)] if any(s.endswith(targets) for s in named) else []
+        for p, d in units:
+            plan.append((jname, p, "has" if name in (d.get(F) or []) else "add"))
+    if not plan:
+        return None, "no job in jobs.json runs " + " / ".join(targets)
+    return (F, plan), ""
+
+
+def _at(doc, path):
+    for k in path:
+        doc = doc[k]
+    return doc
+
+
+def runner_check(runner):
+    """(ok, tail) from the runner's own `jobs` command - it reads jobs.json the way the scheduler does; (None, why)
+    when there is no way to ask it."""
+    cmds = []
+    v = shutil.which("valuatio")
+    if v:
+        cmds.append([v, "jobs"])
+    if (runner / "runner.py").is_file():
+        cmds.append([sys.executable, str(runner / "runner.py"), "jobs"])
+    for c in cmds:
+        try:
+            r = subprocess.run(c, capture_output=True, text=True, timeout=90, cwd=str(runner))
+        except Exception:
+            continue
+        return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()[-300:]
+    return None, "neither `valuatio jobs` nor runner.py could be asked"
+
+
+def grant(repo, runner, name, do_apply, stamp, log=print, check=runner_check):
+    """--grant NAME: show (or, with do_apply, make) the jobs.json change; returns True when jobs.json now gives NAME to
+    every target job."""
+    jf = runner / "jobs.json"
+    if not jf.is_file():
+        log(f"grant: no jobs.json in {tilde(runner)} (pass --runner PATH)")
+        return False
+    found, has = key_file_has(runner, name)
+    if not has:
+        log(f"grant: the runner's key file doesn't set {name} yet - add a line {name}=… to it first (it stays on the "
+            "laptop; nothing here reads or prints its value)")
+        return False
+    raw = jf.read_bytes()
+    try:
+        doc = json.loads(raw)
+    except ValueError as e:
+        log(f"grant: jobs.json doesn't parse ({e}) - left as it is")
+        return False
+    res, why = grant_plan(doc, name)
+    if res is None:
+        log(f"grant: {why}. Left as it is.")
+        return False
+    F, plan = res
+    for jname, path, what in plan:
+        where = "/".join(str(x) for x in path)
+        log(f"  {'+' if what == 'add' else '='} {jname:<22} {where} - {F} {'+ ' + name if what == 'add' else 'has ' + name}")
+    todo = [(j, p) for j, p, w in plan if w == "add"]
+    if not todo:
+        log(f"grant: every job that applies the corrections already gets {name}")
+        return True
+    if not do_apply:
+        log(f"grant: check only - nothing changed. To give it: add --apply (then restart the runner: "
+            "systemctl --user restart valuatio-runner)")
+        return False
+    ok0, tail0 = check(runner)
+    if not ok0:
+        log(f"grant: the runner's own check doesn't pass on the current jobs.json ({tail0 or 'no answer'}) - left as it is")
+        return False
+    for _, p in todo:
+        unit = _at(doc, p)
+        unit.setdefault(F, [])
+        if name not in unit[F]:
+            unit[F].append(name)
+    text = raw.decode("utf-8", errors="replace")
+    m = re.search(r"\n([ \t]+)\S", text)
+    indent = (m.group(1).replace("\t", "    ") if m else "  ")
+    new = (json.dumps(doc, indent=len(indent), ensure_ascii=False) + ("\n" if text.endswith("\n") else "")).encode()
+    mode = jf.stat().st_mode & 0o777
+    bdir = repo / BACKUP_DIR / stamp
+    write_atomic(bdir / "runner" / "jobs.json", raw, mode)
+    write_atomic(jf, new, mode)
+    ok1, tail1 = check(runner)
+    if not ok1:
+        write_atomic(jf, raw, mode)
+        log(f"grant: the runner's check failed on the new jobs.json ({tail1 or 'no answer'}) - put back as it was")
+        return False
+    man_p = bdir / "backup.json"
+    man = load_json(man_p, None) or {"at": stamp, "by": f"t21/update.py {VERSION}", "files": []}
+    man["files"].append({"file": "jobs.json", "root": "runner", "before": blob_id(raw), "after": blob_id(new),
+                         "update": f"grant {name}"})
+    write_atomic(man_p, (json.dumps(man, indent=1) + "\n").encode())
+    log(f"grant: {name} given to {len(todo)} entr{'y' if len(todo) == 1 else 'ies'}; old jobs.json kept in "
+        f"{tilde(bdir / 'runner')}. Now restart the runner: systemctl --user restart valuatio-runner")
+    return True
+
+
 def runner_facts(runner):
     if not runner.is_dir():
         return {"found": False}
@@ -400,8 +600,10 @@ def runner_facts(runner):
     txt = (runner / "runner.py").read_text(encoding="utf-8", errors="replace") if (runner / "runner.py").is_file() else ""
     m = re.search(r"^VERSION\s*=\s*['\"]([^'\"]{1,20})['\"]", txt, re.M)
     out["version"] = m.group(1) if m else None
-    jobs = walk_jobs(load_json(runner / "jobs.json")) if (runner / "jobs.json").is_file() else None
+    jdoc = load_json(runner / "jobs.json") if (runner / "jobs.json").is_file() else None
+    jobs = walk_jobs(jdoc) if jdoc is not None else None
     out["jobs"] = jobs
+    out["jobsOutline"] = outline(jdoc) if jdoc is not None else None
     found, has = key_file_has(runner)
     corr = sorted(j for j, v in (jobs or {}).items() if any(s.endswith(CORRECTIONS) for s in v["scripts"]) or
                   j.startswith("intraday"))
@@ -466,6 +668,8 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true", help="replace the scripts that are behind (old copies kept)")
     ap.add_argument("--undo", nargs="?", const="", default=None, metavar="STAMP", help="put back the last (or STAMP) --apply")
     ap.add_argument("--diff", metavar="FILE", help="what --apply would change in FILE (e.g. pipeline/fetch_history.py)")
+    ap.add_argument("--grant", metavar="NAME", help="give the runner's key NAME to the jobs that apply the corrections "
+                                                    "(check only without --apply)")
     ap.add_argument("--repo", default=os.environ.get("T21_REPO") or str(Path.home() / "valuatio" / "TRAPP2-1"))
     ap.add_argument("--runner", default=os.environ.get("T21_RUNNER") or str(Path.home() / "valuatio" / "runner"))
     ap.add_argument("--core", default=str(CORE), help=argparse.SUPPRESS)
@@ -501,9 +705,20 @@ def main(argv=None):
         sys.stdout.writelines(difflib.unified_diff(old, new, f"TRAPP2-1/{rel}", f"{pick['to']} ({pick['name']})"))
         return 0
 
+    if a.grant:
+        print(f"grant {a.grant}:")
+        stamp = now_utc().strftime("%Y%m%dT%H%M%SZ")
+        done = grant(repo, runner, a.grant.strip(), a.apply, stamp)
+        if not a.no_inventory and (repo / "data").is_dir():
+            rows = assess(repo, core, updates, known)
+            inv = inventory(repo, core, rows, known, runner, "grant", stamp if done and a.apply else None)
+            write_atomic(repo / INVENTORY, (json.dumps(inv, indent=1, sort_keys=True) + "\n").encode())
+            print(f"inventory: TRAPP2-1/{INVENTORY}")
+        return 0 if done or not a.apply else 1
+
     if a.undo is not None:
         print("undo:")
-        undo(repo, a.undo or None)
+        undo(repo, a.undo or None, runner=runner)
         rows = assess(repo, core, updates, known)
         mode, stamp = "undo", None
     else:
@@ -529,8 +744,10 @@ def main(argv=None):
     h = inv["history"]
     if h["files"]:
         ex = ", ".join(f"{e['file'][:-5]} {e['dates'][-1]}" for e in h["examples"][:5])
+        older = ", ".join(e["file"][:-5] for e in h["older"][:5])
         print(f"history: {h['withNullClose']} of {h['files']} files have a row with no close among the newest ten"
-              + (f" ({ex}{' …' if h['withNullClose'] > 5 else ''})" if h["withNullClose"] else "")
+              + (f" ({ex}{' …' if h['withNullClose'] > 5 else ''}) - {h['newestOnly']} only on the newest session (the next "
+                 f"fetch_history run fills those)" + (f", older ones in {older}" if older else "") if h["withNullClose"] else "")
               + (f"; {h['tapeRows']} newest close(s) from the day tape" if h["tapeRows"] else ""))
     rf = inv["runner"]
     if rf.get("found"):
