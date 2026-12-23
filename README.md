@@ -41,6 +41,12 @@ python3 "$(find ~/valuatio -maxdepth 4 -path '*/t21/update.py' 2>/dev/null | hea
   named. Atomic, compile-checked, old copies in `TRAPP2-1/.t21-backup/<stamp>/`, `--undo`, `--diff FILE`. Writes
   `data/code_inventory.json` (blob ids, null closes in history, PRIVATE_READ_TOKEN set yes / no, the runner's jobs by
   name with their scripts and key names - never a value), which the runner publishes to the mirror.
+- `t21/update.py --grant NAME` (z272) — gives a key from the runner's key file to the jobs that apply the XTRAPP
+  corrections (for XTRAPP going private: `--grant PRIVATE_READ_TOKEN`, then `--apply`, then
+  `systemctl --user restart valuatio-runner`). Only when the key file sets NAME, only where jobs.json already keeps key
+  lists (it stops when that isn't clear), the runner's own `jobs` command must accept the file before and after (else
+  it is put back); the old jobs.json is kept and `--undo` restores it. The inventory also carries jobs.json's outline
+  (no values) and splits history nulls into the newest session's (the next fetch_history run fills them) and older ones.
 - `t21/test_update.py` — run by `check.yml`: every payload is the version named, every `from` is a known book version,
   and **every known version of an updated script is classified** - a build that changes a shared script adds its new
   `to` (and moves the old one into `from`) or this check goes red.
