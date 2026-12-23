@@ -1,0 +1,111 @@
+{
+ "version": "z271",
+ "note": "Each update replaces one TRAPP2-1 script, and only when TRAPP2-1's copy is byte-for-byte a version the GitHub books carried ('from', git blob ids, all in known.json). It gets the newest version of the same lineage ('to', checked against 'blob' before it is written). A build that changes a shared script adds its new 'to' here and moves the old one into 'from' (t21/test_update.py fails until every known version is classified).",
+ "updates": [
+  {
+   "id": "z239",
+   "file": "pipeline/human_corrections.py",
+   "what": "XTRAPP corrections read through the GitHub API with PRIVATE_READ_TOKEN once XTRAPP is private (raw URL until then)",
+   "needs": "PRIVATE_READ_TOKEN in the runner's key file, given to the jobs that run human_corrections.py, before XTRAPP goes private",
+   "lineages": [
+    {
+     "name": "all books",
+     "from": [
+      "95b38b5698ea633d3cade19e13fb6fdd50effe6a",
+      "1590238fff991fe78f2ae78845469ac06721d8ce"
+     ],
+     "to": "pipeline/human_corrections.py",
+     "blob": "3c8ac7321105f0e147a7f38650aabf67fdaa0437"
+    }
+   ]
+  },
+  {
+   "id": "z269",
+   "file": "pipeline/fetch_history.py",
+   "what": "no history row without a close; the newest settled close from the day tape (src: tape) until Yahoo has it; 40-day top-ups",
+   "lineages": [
+    {
+     "name": "TRAPP2 / TRAPP2-3",
+     "from": [
+      "38827d44f5273270eaae699409f5ce63732dc174",
+      "86bc76c74553e49094d2107f65d28754287d75b1",
+      "e516db1d9fbcf0964f167345c876207eba55d0fa"
+     ],
+     "to": "t21/files/fetch_history.a.py",
+     "blob": "fdff00bd585def4cafb40b5492e3f872eefb5f00"
+    },
+    {
+     "name": "TRAPP2-2 / TRAPP2-4 (z178 symbol forms)",
+     "from": [
+      "1ef706ff12d2e5ace22ceff52d9b927a2e6a48b1"
+     ],
+     "to": "pipeline/fetch_history.py",
+     "blob": "a82e6d4f056034041322831c19dbd384933ffd0d"
+    }
+   ]
+  },
+  {
+   "id": "z262+z263",
+   "file": "pipeline/fetch_company_facts.py",
+   "what": "the company found by its SEC number (Wikidata P5531), not the ticker string; current officers only (ended / deprecated statements dropped)",
+   "lineages": [
+    {
+     "name": "TRAPP2 / TRAPP2-3",
+     "from": [
+      "733936af9381be0e5f76b893fe5dcd536ba2aba4",
+      "7abf31bee29efb8cdf7e3599d1e5cfde529ddf14",
+      "7e737ff88c9111e9a946aafa0eb99bf30a405fc4",
+      "7dc592d8332d4fc3d615aa747aafdbb2b437fd72",
+      "a469bb6caf9bcf200ce6605f3f5840a8cdd53493",
+      "3885d2f1b65a4baee5f97e54e48892fa8f6cf42f"
+     ],
+     "to": "t21/files/fetch_company_facts.a.py",
+     "blob": "03b5321f8d49d64a8913ba98fb3e260a36f779c8"
+    },
+    {
+     "name": "TRAPP2-2 / TRAPP2-4",
+     "from": [
+      "00c6126f1c007c8c864551047510199eaa0d8df0",
+      "5939ef677ace4c5a4490db54a99959727cc75f60"
+     ],
+     "to": "pipeline/fetch_company_facts.py",
+     "blob": "d4dc721a4cf2ec9365814e386c884f12a8adaf6d"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/company_identity.py",
+     "to": "pipeline/company_identity.py",
+     "blob": "2b9de4099eae32e0c2fb026cebc4d9f964ce04e3",
+     "what": "z261/z262 - is this Wikidata profile the company? (imported by fetch_company_facts.py; stdlib only)"
+    }
+   ]
+  },
+  {
+   "id": "z220+z221",
+   "file": "pipeline/fetch_financials.py",
+   "what": "every statement line the Financials page uses (current liabilities, inventory, receivables, payables, the debt split …); all-blank columns dropped",
+   "lineages": [
+    {
+     "name": "TRAPP2 / TRAPP2-3",
+     "from": [
+      "a0d2c29f7545f21ef2e8576d35af07f91923ec84",
+      "ff2fa28b1cdfd701986b01de4dd6406bd73eec5f",
+      "75254c21be96ffd2821076c189a53a5665a6f9fd"
+     ],
+     "to": "t21/files/fetch_financials.a.py",
+     "blob": "51ad77b4ab857061494da47e99917f12702a1e69"
+    },
+    {
+     "name": "TRAPP2-2 / TRAPP2-4",
+     "from": [
+      "f3a79c22f6e5b92b105a56044a8eb5760365b18a",
+      "92967354123b738976efc5254ac26886b2512e61"
+     ],
+     "to": "t21/files/fetch_financials.b.py",
+     "blob": "6a4853094d4195c0fab452be70bf1e4a1c899d5c"
+    }
+   ]
+  }
+ ]
+}

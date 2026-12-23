@@ -11,3 +11,36 @@ futures, crypto, foreign listings, anything missing).
 
 Book-specific scripts (`fetch_data.py`, `fetch_macro.py`, `fetch_financials.py`, `regime_certainty.py`,
 `fetch_options.py`) stay in their books.
+
+## What really overlays this repo (z271, checked 12-23)
+
+Only each book's **intraday** workflow copies `pipeline/` over the book's own (`cp -r _core/pipeline/. pipeline/`); the
+Nightly, 20-year history and company-facts workflows run the book's own copies. So a script the intraday loop runs
+(`human_corrections.py` on every pass) must be the newest version **here**, or the intraday passes run an older one:
+z239 changed the books' `human_corrections.py` (XTRAPP read through the API with `PRIVATE_READ_TOKEN`) but not this
+copy, so every intraday pass ran the pre-z239 file until z271. Keep the shared scripts here equal to the books' newest
+(`human_corrections.py`, `fetch_history.py`, `fetch_company_facts.py` + `company_identity.py` are as of z271).
+
+## TRAPP2-1 (z271) — `t21/`
+
+GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,
+`~/valuatio/runner`) from the 11-24 copy at `~/valuatio/TRAPP2-1`; the runner keeps this repository fresh on the laptop
+(`valuatio core-update`, and by itself at 0340 ET). `t21/` is how a book fix reaches that copy:
+
+```
+valuatio core-update
+python3 "$(find ~/valuatio -maxdepth 4 -path '*/t21/update.py' 2>/dev/null | head -1)"            # check only
+python3 "$(find ~/valuatio -maxdepth 4 -path '*/t21/update.py' 2>/dev/null | head -1)" --apply    # replace what is behind
+```
+
+- `t21/updates.json` — each update: the script, the versions it replaces (`from`, git blob ids the books carried) and
+  the newest version of the same lineage (`to` + its blob id); `with` = a file it needs beside it.
+- `t21/known.json` — every version of every book / CORE `pipeline/` script since 10-01 (blob id → repo, first / last day).
+- `t21/files/` — the `to` files that aren't already in `pipeline/` here (the TRAPP2 / TRAPP2-3 lineage, financials).
+- `t21/update.py` — replaces a TRAPP2-1 script only when it is exactly a known `from`; anything else is left alone and
+  named. Atomic, compile-checked, old copies in `TRAPP2-1/.t21-backup/<stamp>/`, `--undo`, `--diff FILE`. Writes
+  `data/code_inventory.json` (blob ids, null closes in history, PRIVATE_READ_TOKEN set yes / no, the runner's jobs by
+  name with their scripts and key names - never a value), which the runner publishes to the mirror.
+- `t21/test_update.py` — run by `check.yml`: every payload is the version named, every `from` is a known book version,
+  and **every known version of an updated script is classified** - a build that changes a shared script adds its new
+  `to` (and moves the old one into `from`) or this check goes red.
