@@ -43,7 +43,9 @@ old (SOL-USD all of 12-23: 12-21's 58.01, not 12-22's 60.41 - the tape showed it
     the ticker's group has a bar on (fx, futures, indices, US, each foreign suffix) that falls between the last two bars
     is looked up in the book's own data/history/<T>.json, and its close is used when the ticker traded that day (a halt
     leaves no history row - the older bar stays right); a session the row itself showed (its bar_date) counts too, as
-    the 00:00 UTC batch can leave the ended day out for a whole group. A previous close that isn't known yet is never
+    the 00:00 UTC batch can leave the ended day out for a whole group, and (z283) so does the previous session the row
+    already holds for the same bar (closeyest_date) - a later pass whose batch drops it again keeps that close (from
+    history, else the row's own) instead of the older bar's (TRAPP2-1's ^IXIC, 12-23). A previous close that isn't known yet is never
     taken from an older day: in the first DAY_GRACE_MIN minutes of the UTC day the row keeps its last good values, after
     that the price is written and closeyest / change / changepct are left blank; closeyest_date names closeyest's session.
 """
@@ -326,12 +328,15 @@ def bar_is_current(t, d, r, now):
     return ""
 
 
-def previous_close(t, b, sessions, seen=""):
+def previous_close(t, b, sessions, seen="", seen_prev=""):
     """z281: (close, date, how) of the session before the newest bar b[-1]. how: 'bars' / 'history' (the batch left that
-    day out, the book's history has it) / 'none' (that session's close isn't known yet) / 'one-bar' (the caller keeps
-    the row's closeyest, as before). A session is known to be missing when it is crypto's calendar day before, when most
-    of the ticker's group has a bar on it, or when the row itself showed it (`seen`, its bar_date) - the 00:00 UTC batch
-    can leave the day that just ended out for a whole group (all of FX)."""
+    day out, the book's history has it) / 'none' (that session's close isn't known yet) / 'kept' (z283: the row's own
+    closeyest, which an earlier pass of this same session established) / 'one-bar' (the caller keeps the row's closeyest,
+    as before). A session is known to be missing when it is crypto's calendar day before, when most of the ticker's group
+    has a bar on it, when the row itself showed it (`seen`, its bar_date) - the 00:00 UTC batch can leave the day that
+    just ended out for a whole group (all of FX) - or (z283) when it is the previous session the row already holds for
+    this same bar (`seen_prev`, its closeyest_date): TRAPP2-1's US indices on 12-23 - the batch left 12-22 out again on
+    later passes, so the bar before it (12-21) was taken and ^IXIC showed -0.28 % while it was ~+0.8 %."""
     d = b[-1][0]
     if is_24_7(t):
         want = (_day(d) - timedelta(days=1)).isoformat()
@@ -346,12 +351,15 @@ def previous_close(t, b, sessions, seen=""):
         return None, None, "one-bar"
     pd = b[-2][0]
     shown = bool(seen) and pd < seen < d
-    if shown or any(pd < x < d for x in sessions.get(_group(t), ())):
+    known = bool(seen_prev) and seen == d and pd < seen_prev < d       # z283
+    if shown or known or any(pd < x < d for x in sessions.get(_group(t), ())):
         h = history_closes(t)
         traded = [x for x in h if pd < x < d]
         if traded:
             w = max(traded)
             return h[w], w, "history"
+        if known:
+            return None, seen_prev, "kept"   # z283: this session's previous close, as an earlier pass of it found it
         if shown:
             return None, seen, "none"        # it traded that session (the row showed it); its close isn't known yet
     return b[-2][4], pd, "bars"
@@ -373,9 +381,14 @@ def refresh(rows, bars, now_iso, stats=None, now=None):
         if why:
             held.append(f"{t} {d} ({why})")
             continue
-        prev, prev_date, src = previous_close(t, b, sessions, str(r.get("bar_date") or "")[:10])
+        prev, prev_date, src = previous_close(t, b, sessions, str(r.get("bar_date") or "")[:10],
+                                              str(r.get("closeyest_date") or "")[:10])
         if src == "one-bar":
             prev, prev_date = _num(r.get("closeyest")), (str(r.get("closeyest_date") or "")[:10] or None)
+        elif src == "kept":                                   # z283
+            prev = _num(r.get("closeyest"))
+            if not prev:
+                src = "none"
         elif src == "none" and str(r.get("bar_date") or "")[:10] == str(d) and \
                 str(r.get("closeyest_date") or "")[:10] == prev_date and _num(r.get("closeyest")):
             prev, src = _num(r.get("closeyest")), "kept"     # an earlier pass of this session had it

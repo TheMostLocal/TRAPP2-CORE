@@ -39,7 +39,9 @@ previous close two sessions old (SOL-USD all of 12-23). Each row now carries `ba
 known yet (never an older day's: the row keeps its last good values for the first 20 minutes of the UTC day, then the
 price is written with the change blank). A missing session is crypto's calendar day, a date most of the ticker's group
 has, or the session the row itself showed (`bar_date`). Ordinary days are written exactly as before
-(`tests/test_quotes_fast.py`).
+(`tests/test_quotes_fast.py`). z283 (SR-82): a later pass of the same session whose batch drops the previous session
+again keeps the close an earlier pass found (`closeyest_date`; history first, else the row's own) - TRAPP2-1's US indices
+on 12-23 took 12-21's close on some passes (^IXIC -0.28 % on the tape while it was ~+0.8 %).
 
 ## TRAPP2-1 (z271) — `t21/`
 

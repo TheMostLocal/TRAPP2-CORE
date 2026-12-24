@@ -4,7 +4,7 @@
 #  >>> FILE PATH:   tests/test_quotes_fast.py
 #
 #  z281 (SR-77) - the 15-minute quote pass writes a bar only when it is the newest the row has seen, and the previous
-#  close is the session before it. Stdlib only, no network: python tests/test_quotes_fast.py  (CORE's check.yml runs it)
+#  close is the session before it. z283 (SR-82): a later pass of the same session keeps the previous close it found. Stdlib only, no network: python tests/test_quotes_fast.py  (CORE's check.yml runs it)
 #  The cases are the ones seen in TRAPP2's tapes 12-03 to 12-24 (prices as Yahoo gave them).
 # ============================================================
 import json
@@ -199,6 +199,41 @@ class QuoteBars(unittest.TestCase):
         row = {"ticker": "GBPUSD=X", "bar_date": "2026-12-18"}
         self.run_pass([row], bars, at("2026-12-19T00:00:07"))
         self.assertEqual((row["closeyest"], row["closeyest_date"]), ("1.2835", "2026-12-18"))
+
+    def test_index_previous_session_dropped_again_later_in_the_session(self):
+        """z283 (SR-82): TRAPP2-1's US indices on 12-23 - an earlier pass found 12-22's close; a later batch left 12-22 out
+        for the whole group again and the bar before (12-21) was taken: ^IXIC -0.28 % on the tape at 13:47 ET while it was
+        ~+0.8 %; at 19:16 ET the same prices showed +0.40 % / +0.05 %, at 19:47 ET +0.82 % / +1.14 %."""
+        days = ["2026-12-17", "2026-12-18", "2026-12-21", "2026-12-23"]           # 12-22 left out for every index
+        bars = {"^GSPC": [bar("2026-12-17", 7301.0), bar("2026-12-18", 7330.0), bar("2026-12-21", 7346.0), bar("2026-12-23", 7378.44)],
+                "^IXIC": [bar("2026-12-17", 24900.0), bar("2026-12-18", 25010.0), bar("2026-12-21", 25016.5), bar("2026-12-23", 24952.27)],
+                "^DJI": [bar(d, 49700 + i) for i, d in enumerate(days)]}
+        rows = [{"ticker": "^GSPC", "closeyest": "7318.069824", "closeyest_date": "2026-12-22", "bar_date": "2026-12-23"},
+                {"ticker": "^IXIC", "closeyest": "24745.980469", "closeyest_date": "2026-12-22", "bar_date": "2026-12-23"},
+                {"ticker": "^DJI", "closeyest": "49781.230469", "closeyest_date": "2026-12-22", "bar_date": "2026-12-23"}]
+        ok, stats = self.run_pass(rows, bars, at("2026-12-23T18:47:00"))
+        self.assertEqual(ok, 3)
+        ixic = rows[1]
+        self.assertEqual((ixic["closeyest"], ixic["closeyest_date"]), ("24745.980469", "2026-12-22"))
+        self.assertAlmostEqual(float(ixic["changepct"]), (24952.27 / 24745.980469 - 1) * 100, places=4)
+        self.assertGreater(float(ixic["changepct"]), 0)
+        self.assertEqual(sorted(stats["prev_kept"]), ["^DJI", "^GSPC", "^IXIC"])
+        old = [{"ticker": "^IXIC"}]
+        _old_refresh(old, bars, "x")
+        self.assertLess(float(old[0]["changepct"]), 0)                  # the sign the tape showed
+        # with 12-22 in the book's history the history close is used (the same number)
+        fq._HIST.clear()
+        self.history("^GSPC", {"2026-12-21": 7346.0, "2026-12-22": 7318.0698})
+        row = {"ticker": "^GSPC", "closeyest": "7318.069824", "closeyest_date": "2026-12-22", "bar_date": "2026-12-23"}
+        ok, stats = self.run_pass([row], {"^GSPC": bars["^GSPC"]}, at("2026-12-24T00:03:30"))
+        self.assertEqual((row["closeyest"], row["closeyest_date"]), ("7318.0698", "2026-12-22"))
+        self.assertEqual(stats["prev_history"], ["^GSPC"])
+        # once the batch has 12-22 again, the bars decide - a wrong earlier closeyest_date never sticks
+        fq._HIST.clear()
+        full = [bar("2026-12-18", 7330.0), bar("2026-12-21", 7346.0), bar("2026-12-22", 7318.0698), bar("2026-12-23", 7378.44)]
+        row = {"ticker": "^GSPC", "closeyest": "7346", "closeyest_date": "2026-12-21", "bar_date": "2026-12-23"}
+        self.run_pass([row], {"^GSPC": full}, at("2026-12-23T19:00:00"))
+        self.assertEqual((row["closeyest"], row["closeyest_date"]), ("7318.0698", "2026-12-22"))
 
     def test_a_halted_stock_keeps_the_bar_before(self):
         """A session the group traded but this ticker did not (no history row that day) - the older bar IS its last close."""
