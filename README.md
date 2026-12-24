@@ -30,6 +30,14 @@ lands the pass over origin when no merge can be made (`own_over_origin`), and en
 failed. `tests/test_loop_sync.sh` rebuilds the 12-23 case. Merging mid-session is safe again; the change takes effect at
 each book's next intraday job.
 
+**The 15-minute quotes never go back in time (z281).** At the 00:00 UTC pass Yahoo's 5-day batch often lacks the day
+that just ended; `fetch_quotes_fast.py` wrote the older bar as the current price with a fresh `fetched_at` (12-24 SOL-USD
+59.07 → 60.41, 12-22's close; BTC-USD 12-05 45,774 → 52,761; FX the same), and a day missing in the middle made the
+previous close two sessions old (SOL-USD all of 12-23). Each row now carries `bar_date` (the bar its price is from) and
+`closeyest_date` (the session of `closeyest`); a bar older than `bar_date` is not written, a crypto bar must be today's
+(UTC), and the previous close is the session before - from the bars, else the book's `data/history/<T>.json`, else
+blank (never an older day's). Ordinary days are written exactly as before (`tests/test_quotes_fast.py`).
+
 ## TRAPP2-1 (z271) — `t21/`
 
 GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,

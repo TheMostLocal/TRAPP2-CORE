@@ -30,12 +30,29 @@ way the nightly builds it (the book's own fetch_data.fetch_quote: quote + profil
 Until z195 both waited for the nightly full fetch (an IPO added in the morning appeared that evening, a removed
 symbol stayed all day). Nothing else is deleted: history, profiles and archives stay. A damaged or half-read list
 never empties the book - more than max(3, 5 %) of the rows missing from it is left for the nightly.
+
+z281 (SR-77): a bar is written only when it is the newest the row has seen, and the previous close is the session before
+it. At the 00:00 UTC pass Yahoo's 5-day batch often lacks the day that just ended: the pass wrote an older bar as the
+current price with a fresh fetched_at (12-24 00:00Z SOL-USD 59.07 -> 60.41, 12-22's close; BTC-USD 12-05 45,774 ->
+52,761; FX the same, USDMXN 12-05 -> 12-03's close), and a day missing in the middle made the previous close two sessions
+old (SOL-USD all of 12-23: 12-21's 58.01, not 12-22's 60.41 - the tape showed it up ~2 % while it was down ~2 %). Now:
+  * bar_date (written here) is the date of the bar a row's price comes from; a bar older than it is not written - the row
+    keeps its last good values and its fetched_at, so the tape and the bot see it age instead of a jump back in time;
+  * crypto (-USD) trades every day: its bar must be today's (UTC), or yesterday's in the first DAY_GRACE_MIN minutes;
+  * the previous close is the session before the bar: crypto's is the calendar day before; for the rest, a date most of
+    the ticker's group has a bar on (fx, futures, indices, US, each foreign suffix) that falls between the last two bars
+    is looked up in the book's own data/history/<T>.json, and its close is used when the ticker traded that day (a halt
+    leaves no history row - the older bar stays right). A crypto close that isn't known yet is never taken from an older
+    day: in the first DAY_GRACE_MIN minutes of the UTC day the row keeps its last good values, after that the price is
+    written and closeyest / change / changepct are left blank; closeyest_date says which session closeyest is.
 """
 import csv
 import json
 import math
+import os
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +63,9 @@ CHUNK = 100
 MIN_OK = 0.80
 SYNC_MAX_ADD = 25          # z195: new tickers built per pass (each is one quote + one profile call)
 SYNC_MAX_DROP = 0.05       # z195: at most this share of the rows (or 3) leaves in a fast pass
+HISTORY_DIR = DATA / "history"
+DAY_GRACE_MIN = int(os.environ.get("QUOTES_DAY_GRACE_MIN", "20"))   # z281: crypto - yesterday's bar still counts this long after 00:00 UTC
+SESSION_SHARE = 0.5        # z281: a date is a session of a group when at least this share of its tickers has a bar on it
 
 
 def log(*a):
@@ -223,16 +243,142 @@ def _set(r, col, val):
         r[col] = val
 
 
-def refresh(rows, bars, now_iso, stats=None):
+def is_24_7(t):
+    """z281: crypto (BTC-USD, ETH-USD, SOL-USD ...) trades every day; Yahoo's daily bars for it are UTC days."""
+    return str(t or "").upper().endswith("-USD")
+
+
+def _group(t):
+    """z281: tickers that share a trading calendar, to see a day missing from one ticker's bars."""
+    t = str(t or "").upper()
+    if t.endswith("=X"):
+        return "fx"
+    if t.endswith("=F") or t.endswith(".NYB"):
+        return "fut"
+    if t.startswith("^"):
+        return "idx"
+    m = re.search(r"\.([A-Z]{1,3})$", t)
+    return "." + m.group(1) if m else "us"
+
+
+def _sessions(bars):
+    """z281: per group, the dates at least SESSION_SHARE of its tickers (with 2+ bars) have a bar on. Crypto is left
+    out - its sessions are calendar days."""
+    count, n = {}, {}
+    for t, b in bars.items():
+        if is_24_7(t) or not b or len(b) < 2:
+            continue
+        g = _group(t)
+        n[g] = n.get(g, 0) + 1
+        per = count.setdefault(g, {})
+        for d in {x[0] for x in b}:
+            per[d] = per.get(d, 0) + 1
+    return {g: {d for d, k in per.items() if k >= SESSION_SHARE * n[g]} for g, per in count.items()}
+
+
+_HIST = {}
+
+
+def history_closes(t):
+    """z281: {date: close} from the book's own data/history/<T>.json - read only for a ticker whose bars miss a session,
+    once a pass. {} when the file is missing or unreadable."""
+    if t in _HIST:
+        return _HIST[t]
+    out = {}
+    try:
+        raw = json.loads((HISTORY_DIR / f"{t}.json").read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw = next((raw[k] for k in (t, "history", "prices", "data") if isinstance(raw.get(k), list)), [])
+        for e in raw if isinstance(raw, list) else []:
+            if not isinstance(e, dict):
+                continue
+            d = str(e.get("date") or e.get("Date") or "")[:10]
+            c = _num(e.get("close") if e.get("close") is not None else e.get("price"))
+            if len(d) == 10 and c is not None and c > 0:
+                out[d] = c
+    except Exception:
+        out = {}
+    _HIST[t] = out
+    return out
+
+
+def _day(d):
+    return datetime.strptime(str(d)[:10], "%Y-%m-%d").date()
+
+
+def _early_utc_day(now):
+    """z281: within DAY_GRACE_MIN minutes after 00:00 UTC - when Yahoo's batch is often still missing the day that ended."""
+    u = now.astimezone(timezone.utc)
+    return u - datetime(u.year, u.month, u.day, tzinfo=timezone.utc) <= timedelta(minutes=DAY_GRACE_MIN)
+
+
+def bar_is_current(t, d, r, now):
+    """z281: '' when the bar dated d may be written to row r at `now`, else why not ('older' / 'not today')."""
+    seen = str(r.get("bar_date") or "")[:10]
+    if seen and str(d) < seen:
+        return "older"            # the row already shows a newer bar: the batch left the newest day out
+    if is_24_7(t):
+        today = now.astimezone(timezone.utc).date()
+        dd = _day(d)
+        if dd < today and not (dd == today - timedelta(days=1) and _early_utc_day(now)):
+            return "not today"
+    return ""
+
+
+def previous_close(t, b, sessions):
+    """z281: (close, date, how) of the session before the newest bar b[-1]. how: 'bars' / 'history' (the batch left that
+    day out, the book's history has it) / 'none' (crypto: not known yet - left blank) / 'one-bar' (the caller keeps the
+    row's closeyest, as before)."""
+    d = b[-1][0]
+    if is_24_7(t):
+        want = (_day(d) - timedelta(days=1)).isoformat()
+        have = {x[0]: x[4] for x in b[:-1]}
+        if want in have:
+            return have[want], want, "bars"
+        c = history_closes(t).get(want)
+        if c is not None:
+            return c, want, "history"
+        return None, want, "none"
+    if len(b) < 2:
+        return None, None, "one-bar"
+    pd = b[-2][0]
+    if any(pd < x < d for x in sessions.get(_group(t), ())):
+        h = history_closes(t)
+        traded = [x for x in h if pd < x < d]
+        if traded:
+            w = max(traded)
+            return h[w], w, "history"
+    return b[-2][4], pd, "bars"
+
+
+def refresh(rows, bars, now_iso, stats=None, now=None):
     ok = 0
     stats = stats if stats is not None else {}
+    now = now or datetime.fromisoformat(now_iso)
+    sessions = _sessions(bars)
+    held = stats.setdefault("held", [])
     for r in rows:
         t = str(r.get("ticker") or "")
         b = bars.get(t)
         if not b:
             continue
         d, o, h, lo, c, v = b[-1]
-        prev = b[-2][4] if len(b) >= 2 else _num(r.get("closeyest"))
+        why = bar_is_current(t, d, r, now)                    # z281
+        if why:
+            held.append(f"{t} {d} ({why})")
+            continue
+        prev, prev_date, src = previous_close(t, b, sessions)
+        if src == "one-bar":
+            prev, prev_date = _num(r.get("closeyest")), (str(r.get("closeyest_date") or "")[:10] or None)
+        elif src == "none" and str(r.get("bar_date") or "")[:10] == str(d) and \
+                str(r.get("closeyest_date") or "")[:10] == prev_date and _num(r.get("closeyest")):
+            prev, src = _num(r.get("closeyest")), "kept"     # an earlier pass of this session had it
+        if src == "none" and _early_utc_day(now):
+            held.append(f"{t} {d} (previous close not known yet)")   # the last good row, at most ~35 minutes old
+            continue
+        if src in ("history", "none", "kept"):
+            stats["prev_" + src] = stats.get("prev_" + src, [])
+            stats["prev_" + src].append(t)
         pulled = r.get("_pulled") if isinstance(r.get("_pulled"), dict) else {}
         old_px = _num(pulled.get("price", r.get("price")))
         for col, val in (("price", fmt_num(c)), ("close", fmt_num(c)), ("priceopen", fmt_num(o)),
@@ -244,13 +390,37 @@ def refresh(rows, bars, now_iso, stats=None):
             _set(r, "closeyest", fmt_num(prev))
             _set(r, "change", fmt_num(c - prev))
             _set(r, "changepct", fmt_num((c - prev) / prev * 100))
+            if prev_date:
+                r["closeyest_date"] = prev_date
+            else:
+                r.pop("closeyest_date", None)
+        elif src == "none":                                   # z281: unknown, not an older day's close
+            for col in ("closeyest", "change", "changepct"):
+                _set(r, col, "")
+            r.pop("closeyest_date", None)
         how = reprice_valuation(r, pulled, old_px, c)         # z187: market cap + every ratio at the new price
         if how:
             stats[how] = stats.get(how, 0) + 1
         _set(r, "date", d)
+        r["bar_date"] = str(d)[:10]                           # z281: the bar this price is from
         r["fetched_at"] = now_iso
         ok += 1
     return ok
+
+
+def z281_summary(stats):
+    """z281: one log line - rows held on their last good bar, previous closes taken from history or left blank."""
+    parts = []
+    held = stats.get("held") or []
+    if held:
+        parts.append(f"{len(held)} held on their last good bar ({', '.join(held[:8])}{' ...' if len(held) > 8 else ''})")
+    for k, label in (("prev_history", "previous close from the book's history (a day missing in the batch)"),
+                     ("prev_none", "previous close left blank (that day's close not known yet)"),
+                     ("prev_kept", "previous close kept from this session's earlier pass")):
+        v = stats.get(k) or []
+        if v:
+            parts.append(f"{label}: {', '.join(v[:8])}{' ...' if len(v) > 8 else ''}")
+    return " · ".join(parts)
 
 
 def sync_with_list(rows):
@@ -345,6 +515,9 @@ def main():
         f"{stats.get('scaled', 0)} scaled (rows from before z187)"
         + (f" · {stats['split']} split-like moves left for the nightly" if stats.get("split") else "")
         + (f" · list sync: +{len(added)} -{len(dropped)}" if (added or dropped) else ""))
+    z281 = z281_summary(stats)
+    if z281:
+        log(f"  z281: {z281}")
     if ok < MIN_OK * len(rows):
         log(f"fewer than {MIN_OK:.0%} priced — leaving files untouched, falling back to the full fetch")
         return 2                                  # (the full fetch reads tickers.txt itself: adds / removals land there)
