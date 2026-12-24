@@ -72,11 +72,19 @@ python3 "$(find ~/valuatio -maxdepth 4 -path '*/t21/update.py' 2>/dev/null | hea
 - `t21/test_update.py` — run by `check.yml`: every payload is the version named, every `from` is a known book version,
   and **every known version of an updated script is classified** - a build that changes a shared script adds its new
   `to` (and moves the old one into `from`) or this check goes red.
+- **z284 — the laptop runner runs TRAPP2-1's own copies, not CORE's.** Its jobs (valuatio-local z211) never overlay
+  `pipeline/` (TRAPP2-1 has never written `data/intraday/feeds.json`, and its `fetch_quotes_fast.py` was the books'
+  10-25 on-disk copy, which the books themselves never run), so a CORE fix reaches TRAPP2-1 only through an update here.
+  z284 adds two: `pipeline/fetch_quotes_fast.py` (z281 / z283, with z187, z195, z273) and `pipeline/fetch_intraday_bars.py`
+  (z273), each with `feeds.py`, `feeds.json` and `alpaca_data.py` beside it (`t21/files/*.a.*`, frozen at z283 - a later
+  CORE change to them needs a new update). `intraday_loop.sh` stays TRAPP2-1's own: the runner runs one pass per slot and
+  TRAPP2-1 has no git remote, so the z279 push handling doesn't apply there.
 
 ## Data inputs as swappable adapters (z273, build order #23)
 
 `pipeline/feeds.json` is THE switch for where every book's quotes and 5-minute bars come from - TRAPP2, -2, -3, -4 on
-GitHub and TRAPP2-1 on the laptop runner (their intraday job copies `pipeline/` over the book's own). Each input has an
+GitHub (their intraday job copies `pipeline/` over the book's own) and TRAPP2-1 on the laptop runner through `t21/` (z284:
+the runner runs TRAPP2-1's own copies, so it holds a frozen copy of this file - env `FEEDS_*` / `ALPACA_PLAN` overrides it). Each input has an
 order of sources (`alpaca`, `yahoo`), a maximum age, and the fallback is simply the next source in the order.
 `pipeline/feeds.py` reads it (most specific first: env `FEEDS_QUOTES` / `FEEDS_BARS` / `ALPACA_PLAN` > the book's
 `config/feeds.json` > this file > built-in defaults = the behaviour before z273), and every pass writes what served

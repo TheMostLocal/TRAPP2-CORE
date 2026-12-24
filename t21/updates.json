@@ -1,6 +1,6 @@
 {
- "version": "z271",
- "note": "Each update replaces one TRAPP2-1 script, and only when TRAPP2-1's copy is byte-for-byte a version the GitHub books carried ('from', git blob ids, all in known.json). It gets the newest version of the same lineage ('to', checked against 'blob' before it is written). A build that changes a shared script adds its new 'to' here and moves the old one into 'from' (t21/test_update.py fails until every known version is classified).",
+ "version": "z284",
+ "note": "Each update replaces one TRAPP2-1 script, and only when TRAPP2-1's copy is byte-for-byte a version the GitHub books carried ('from', git blob ids, all in known.json). It gets the newest version of the same lineage ('to', checked against 'blob' before it is written). A build that changes a shared script adds its new 'to' here and moves the old one into 'from' (t21/test_update.py fails until every known version is classified). z284: TRAPP2-1's quote pass and 5-minute bars to what the books run (CORE), with feeds.py / feeds.json / alpaca_data.py beside them - the laptop runner runs TRAPP2-1's own copies (no CORE overlay).",
  "updates": [
   {
    "id": "z239",
@@ -104,6 +104,86 @@
      ],
      "to": "t21/files/fetch_financials.b.py",
      "blob": "6a4853094d4195c0fab452be70bf1e4a1c899d5c"
+    }
+   ]
+  },
+  {
+   "id": "z281+z283",
+   "file": "pipeline/fetch_quotes_fast.py",
+   "what": "the 15-minute quotes never go back to an older bar and the previous close is the session before (SR-77 crypto / FX at 00:00 UTC, SR-82 indices); with z187 (market cap and ratios at the new price), z195 (tickers.txt synced each pass) and z273 (the feed table)",
+   "lineages": [
+    {
+     "name": "what the books run (TRAPP2-CORE, overlaid every pass)",
+     "from": [
+      "0193a5e3dd42547dbd0fc0303e60eaf4682ab4f3",
+      "21850defe0e083aeea838a41b743d88f43715c9d",
+      "3e0d3b697b7b8dccdf87314285dfffd049c971c6",
+      "94b5e6ee3432f714d33f76e01db88ace451a7c24",
+      "9a72b8cf55151d353025f453e4feaa8375913d84",
+      "c440f83e77a833ec271eed5958a210e36f170b16",
+      "e08614c738106349245971a8108c314fe059cc49"
+     ],
+     "to": "t21/files/fetch_quotes_fast.a.py",
+     "blob": "e13fcb98d53aee63d65556692fd38bbacc27db3d"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/feeds.py",
+     "to": "t21/files/feeds.a.py",
+     "blob": "cf66aaada6db4ed53ba58607b82174e53ae7d180",
+     "what": "z273 - the feed table: which source serves quotes / 5-minute bars, in what order (imported by both; stdlib only)"
+    },
+    {
+     "file": "pipeline/feeds.json",
+     "to": "t21/files/feeds.a.json",
+     "blob": "bc88ac767e800b72301f607aac1aa04802d38504",
+     "what": "z273 - TRAPP2-CORE's switch as of z283 (alpaca, then yahoo; plan free). A later change in CORE needs a new update here"
+    },
+    {
+     "file": "pipeline/alpaca_data.py",
+     "to": "t21/files/alpaca_data.a.py",
+     "blob": "8fdc887a1d88fbc486f1f4aeab25f81da45acaf8",
+     "what": "z158 / z273 - Alpaca for US stocks and ETFs (the runner's intraday job already holds ALPACA_KEY_ID / ALPACA_SECRET_KEY); Yahoo when the keys aren't set"
+    }
+   ]
+  },
+  {
+   "id": "z273",
+   "file": "pipeline/fetch_intraday_bars.py",
+   "what": "5-minute bars through the feed table (the same sources and record as the quotes); otherwise as before",
+   "lineages": [
+    {
+     "name": "what the books run (TRAPP2-CORE, overlaid every pass)",
+     "from": [
+      "36bdd632c3bf18cf3a37e561c05a01029d5c37ae",
+      "57519b6472f5601318c144e04bcaab6f9c20229c",
+      "b5519718ac4069e4ebd8617a65f76caa55c5608a",
+      "dcc333030e914fd111317f08f24f96f023ee9cc4",
+      "dde9c6f06ae7b8a4756214f0e1f62feb0c82f237"
+     ],
+     "to": "t21/files/fetch_intraday_bars.a.py",
+     "blob": "833bc699e7ab3d63227874ac1950bbcfb23ae79a"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/feeds.py",
+     "to": "t21/files/feeds.a.py",
+     "blob": "cf66aaada6db4ed53ba58607b82174e53ae7d180",
+     "what": "z273 - the feed table: which source serves quotes / 5-minute bars, in what order (imported by both; stdlib only)"
+    },
+    {
+     "file": "pipeline/feeds.json",
+     "to": "t21/files/feeds.a.json",
+     "blob": "bc88ac767e800b72301f607aac1aa04802d38504",
+     "what": "z273 - TRAPP2-CORE's switch as of z283 (alpaca, then yahoo; plan free). A later change in CORE needs a new update here"
+    },
+    {
+     "file": "pipeline/alpaca_data.py",
+     "to": "t21/files/alpaca_data.a.py",
+     "blob": "8fdc887a1d88fbc486f1f4aeab25f81da45acaf8",
+     "what": "z158 / z273 - Alpaca for US stocks and ETFs (the runner's intraday job already holds ALPACA_KEY_ID / ALPACA_SECRET_KEY); Yahoo when the keys aren't set"
     }
    ]
   }

@@ -10,6 +10,12 @@
 "2026-10-25",
 "2026-12-23"
 ]
+},
+"8fdc887a1d88fbc486f1f4aeab25f81da45acaf8": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
 }
 },
 "pipeline/append_intraday_snapshot.py": {
@@ -884,6 +890,12 @@
 "2026-10-20",
 "2026-10-20"
 ]
+},
+"833bc699e7ab3d63227874ac1950bbcfb23ae79a": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
 }
 },
 "pipeline/fetch_macro.py": {
@@ -959,13 +971,37 @@
 },
 "94b5e6ee3432f714d33f76e01db88ace451a7c24": {
 "TRAPP2-CORE": [
-"2026-11-16",
+"2026-11-15",
 "2026-11-16"
 ]
 },
 "c440f83e77a833ec271eed5958a210e36f170b16": {
 "TRAPP2-CORE": [
 "2026-11-19",
+"2026-12-23"
+]
+},
+"e13fcb98d53aee63d65556692fd38bbacc27db3d": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
+},
+"e08614c738106349245971a8108c314fe059cc49": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
+},
+"9a72b8cf55151d353025f453e4feaa8375913d84": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
+},
+"3e0d3b697b7b8dccdf87314285dfffd049c971c6": {
+"TRAPP2-CORE": [
+"2026-12-23",
 "2026-12-23"
 ]
 }
@@ -1349,7 +1385,23 @@
 "2026-12-23"
 ]
 }
+},
+"pipeline/feeds.py": {
+"cf66aaada6db4ed53ba58607b82174e53ae7d180": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
 }
 },
-"note": "Every version of every pipeline/ script in TRAPP2, TRAPP2-2, TRAPP2-3, TRAPP2-4 and TRAPP2-CORE (main) from 2026-10-01 to 2026-12-23 13:10 ET, by git blob id: repo -> [first, last] day seen. Collected by z271, refreshed by z272 (after the z269 / z271 merges)."
+"pipeline/feeds.json": {
+"bc88ac767e800b72301f607aac1aa04802d38504": {
+"TRAPP2-CORE": [
+"2026-12-23",
+"2026-12-23"
+]
+}
+}
+},
+"note": "Every version of every pipeline/ script in TRAPP2, TRAPP2-2, TRAPP2-3, TRAPP2-4 and TRAPP2-CORE (main) from 2026-10-01 to 2026-12-23 13:10 ET, by git blob id: repo -> [first, last] day seen. Collected by z271, refreshed by z272 (after the z269 / z271 merges). z284 (12-23 20:2x ET): + TRAPP2-CORE's versions of fetch_quotes_fast.py, fetch_intraday_bars.py, alpaca_data.py, feeds.py and feeds.json through z283."
 }
