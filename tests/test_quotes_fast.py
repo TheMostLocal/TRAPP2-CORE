@@ -178,6 +178,28 @@ class QuoteBars(unittest.TestCase):
         self.assertEqual((jpy["closeyest"], jpy["closeyest_date"]), ("160.578", "2026-12-03"))
         self.assertEqual(rows[0]["closeyest"], "1.082")                 # the others: the bar before, as always
 
+    def test_fx_whole_group_missing_the_day_that_ended(self):
+        """00:00Z with the new FX day in the batch but the one that just ended left out for every pair - the consensus
+        can't see it; the rows themselves showed that day (bar_date), so the two-session-old close is not used."""
+        days = ["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-19"]      # 12-18 left out for all
+        bars = {t: [bar(d, base + i / 1000) for i, d in enumerate(days)]
+                for t, base in (("EURUSD=X", 1.07), ("GBPUSD=X", 1.28), ("USDJPY=X", 161.0))}
+        rows = [{"ticker": t, "price": "1", "closeyest": "0.9", "closeyest_date": "2026-12-17", "date": "2026-12-18",
+                 "bar_date": "2026-12-18", "fetched_at": "2026-12-18T23:45:00+00:00"} for t in bars]
+        before = [dict(r) for r in rows]
+        ok, stats = self.run_pass(rows, bars, at("2026-12-19T00:00:07"))
+        self.assertEqual((ok, rows), (0, before))
+        self.assertEqual(len(stats["held"]), 3)
+        self.assertTrue(all(h.endswith("(previous close not known yet)") for h in stats["held"]))
+        ok, stats = self.run_pass(rows, bars, at("2026-12-19T01:00:07"))     # later: the price, the change blank
+        self.assertEqual((ok, rows[0]["price"], rows[0]["closeyest"], rows[0]["changepct"]), (3, "1.073", "", ""))
+        # with the ended day in the book's history, its close is used
+        fq._HIST.clear()
+        self.history("GBPUSD=X", {"2026-12-17": 1.282, "2026-12-18": 1.2835})
+        row = {"ticker": "GBPUSD=X", "bar_date": "2026-12-18"}
+        self.run_pass([row], bars, at("2026-12-19T00:00:07"))
+        self.assertEqual((row["closeyest"], row["closeyest_date"]), ("1.2835", "2026-12-18"))
+
     def test_a_halted_stock_keeps_the_bar_before(self):
         """A session the group traded but this ticker did not (no history row that day) - the older bar IS its last close."""
         self.history("CCC", {"2026-12-01": 10.0, "2026-12-02": 10.5})

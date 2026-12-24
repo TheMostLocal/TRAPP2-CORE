@@ -35,8 +35,11 @@ that just ended; `fetch_quotes_fast.py` wrote the older bar as the current price
 59.07 → 60.41, 12-22's close; BTC-USD 12-05 45,774 → 52,761; FX the same), and a day missing in the middle made the
 previous close two sessions old (SOL-USD all of 12-23). Each row now carries `bar_date` (the bar its price is from) and
 `closeyest_date` (the session of `closeyest`); a bar older than `bar_date` is not written, a crypto bar must be today's
-(UTC), and the previous close is the session before - from the bars, else the book's `data/history/<T>.json`, else
-blank (never an older day's). Ordinary days are written exactly as before (`tests/test_quotes_fast.py`).
+(UTC), and the previous close is the session before - from the bars, else the book's `data/history/<T>.json`, else not
+known yet (never an older day's: the row keeps its last good values for the first 20 minutes of the UTC day, then the
+price is written with the change blank). A missing session is crypto's calendar day, a date most of the ticker's group
+has, or the session the row itself showed (`bar_date`). Ordinary days are written exactly as before
+(`tests/test_quotes_fast.py`).
 
 ## TRAPP2-1 (z271) — `t21/`
 
