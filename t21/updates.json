@@ -1,6 +1,6 @@
 {
- "version": "z284",
- "note": "Each update replaces one TRAPP2-1 script, and only when TRAPP2-1's copy is byte-for-byte a version the GitHub books carried ('from', git blob ids, all in known.json). It gets the newest version of the same lineage ('to', checked against 'blob' before it is written). A build that changes a shared script adds its new 'to' here and moves the old one into 'from' (t21/test_update.py fails until every known version is classified). z284: TRAPP2-1's quote pass and 5-minute bars to what the books run (CORE), with feeds.py / feeds.json / alpaca_data.py beside them - the laptop runner runs TRAPP2-1's own copies (no CORE overlay).",
+ "version": "z373",
+ "note": "Each update replaces one TRAPP2-1 script, and only when TRAPP2-1's copy is byte-for-byte a version the GitHub books carried ('from', git blob ids, all in known.json). It gets the newest version of the same lineage ('to', checked against 'blob' before it is written). A build that changes a shared script adds its new 'to' here and moves the old one into 'from' (t21/test_update.py fails until every known version is classified). z284: TRAPP2-1's quote pass and 5-minute bars to what the books run (CORE), with feeds.py / feeds.json / alpaca_data.py beside them - the laptop runner runs TRAPP2-1's own copies (no CORE overlay). z373: the jobs that deleted a dropped ticker's files set them aside in data/archive/ (archive_gone.py beside them).",
  "updates": [
   {
    "id": "z239",
@@ -20,34 +20,44 @@
    ]
   },
   {
-   "id": "z269",
+   "id": "z269+z373",
    "file": "pipeline/fetch_history.py",
-   "what": "no history row without a close; the newest settled close from the day tape (src: tape) until Yahoo has it; 40-day top-ups",
+   "what": "no history row without a close; the newest settled close from the day tape (src: tape) until Yahoo has it; 40-day top-ups; z373: a dropped ticker's files are set aside, never deleted - and on the laptop they simply stay (its jobs don't say ARCHIVE_GONE=1)",
    "lineages": [
     {
      "name": "TRAPP2 / TRAPP2-3",
      "from": [
       "38827d44f5273270eaae699409f5ce63732dc174",
       "86bc76c74553e49094d2107f65d28754287d75b1",
-      "e516db1d9fbcf0964f167345c876207eba55d0fa"
+      "e516db1d9fbcf0964f167345c876207eba55d0fa",
+      "fdff00bd585def4cafb40b5492e3f872eefb5f00"
      ],
      "to": "t21/files/fetch_history.a.py",
-     "blob": "fdff00bd585def4cafb40b5492e3f872eefb5f00"
+     "blob": "65287316f313261aefe4f5f4065356461a5c8323"
     },
     {
      "name": "TRAPP2-2 / TRAPP2-4 (z178 symbol forms)",
      "from": [
-      "1ef706ff12d2e5ace22ceff52d9b927a2e6a48b1"
+      "1ef706ff12d2e5ace22ceff52d9b927a2e6a48b1",
+      "a82e6d4f056034041322831c19dbd384933ffd0d"
      ],
      "to": "pipeline/fetch_history.py",
-     "blob": "a82e6d4f056034041322831c19dbd384933ffd0d"
+     "blob": "73ec5fb763a959267fdd162ded7c79e93081b1d8"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/archive_gone.py",
+     "to": "pipeline/archive_gone.py",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
+     "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
   },
   {
-   "id": "z262+z263",
+   "id": "z262+z263+z373",
    "file": "pipeline/fetch_company_facts.py",
-   "what": "the company found by its SEC number (Wikidata P5531), not the ticker string; current officers only (ended / deprecated statements dropped)",
+   "what": "the company found by its SEC number (Wikidata P5531), not the ticker string; current officers only (ended / deprecated statements dropped); z373: a dropped ticker's files are set aside, never deleted - and on the laptop they simply stay (its jobs don't say ARCHIVE_GONE=1)",
    "lineages": [
     {
      "name": "TRAPP2 / TRAPP2-3",
@@ -57,19 +67,21 @@
       "7e737ff88c9111e9a946aafa0eb99bf30a405fc4",
       "7dc592d8332d4fc3d615aa747aafdbb2b437fd72",
       "a469bb6caf9bcf200ce6605f3f5840a8cdd53493",
-      "3885d2f1b65a4baee5f97e54e48892fa8f6cf42f"
+      "3885d2f1b65a4baee5f97e54e48892fa8f6cf42f",
+      "03b5321f8d49d64a8913ba98fb3e260a36f779c8"
      ],
      "to": "t21/files/fetch_company_facts.a.py",
-     "blob": "03b5321f8d49d64a8913ba98fb3e260a36f779c8"
+     "blob": "4ea36a5e1c8bb68f08cda26f1744af36cdc6b2b6"
     },
     {
      "name": "TRAPP2-2 / TRAPP2-4",
      "from": [
       "00c6126f1c007c8c864551047510199eaa0d8df0",
-      "5939ef677ace4c5a4490db54a99959727cc75f60"
+      "5939ef677ace4c5a4490db54a99959727cc75f60",
+      "d4dc721a4cf2ec9365814e386c884f12a8adaf6d"
      ],
      "to": "pipeline/fetch_company_facts.py",
-     "blob": "d4dc721a4cf2ec9365814e386c884f12a8adaf6d"
+     "blob": "18a859ac120bb430b41c16d0f0c1ef1f00e5c92d"
     }
    ],
    "with": [
@@ -78,6 +90,12 @@
      "to": "pipeline/company_identity.py",
      "blob": "2b9de4099eae32e0c2fb026cebc4d9f964ce04e3",
      "what": "z261/z262 - is this Wikidata profile the company? (imported by fetch_company_facts.py; stdlib only)"
+    },
+    {
+     "file": "pipeline/archive_gone.py",
+     "to": "pipeline/archive_gone.py",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
+     "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
   },
@@ -184,6 +202,56 @@
      "to": "t21/files/alpaca_data.a.py",
      "blob": "8fdc887a1d88fbc486f1f4aeab25f81da45acaf8",
      "what": "z158 / z273 - Alpaca for US stocks and ETFs (the runner's intraday job already holds ALPACA_KEY_ID / ALPACA_SECRET_KEY); Yahoo when the keys aren't set"
+    }
+   ]
+  },
+  {
+   "id": "z373",
+   "file": "pipeline/fetch_ceo_tracker.py",
+   "what": "leadership of a ticker that left data/company/; z373: a dropped ticker's files are set aside, never deleted - and on the laptop they simply stay (its jobs don't say ARCHIVE_GONE=1)",
+   "lineages": [
+    {
+     "name": "all books",
+     "from": [
+      "24ae499914c33a9735500b2a310d594871b0963c",
+      "443c76d1f425fba7f3d0de27b5edf387bfa022f9",
+      "9d603802e0002537cd6a049a7967e25f0ed0cfbe",
+      "de1de136d62bc860948affd88af2aeabc0d5a017"
+     ],
+     "to": "pipeline/fetch_ceo_tracker.py",
+     "blob": "cc17d73321d17309df7d7f7f816449d5fe893dcd"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/archive_gone.py",
+     "to": "pipeline/archive_gone.py",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
+     "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
+    }
+   ]
+  },
+  {
+   "id": "z373",
+   "file": "pipeline/cleanup_history_orphans.py",
+   "what": "the clean-up by hand covers history, profile, financials and leadership; z373: a dropped ticker's files are set aside, never deleted - and on the laptop they simply stay (its jobs don't say ARCHIVE_GONE=1)",
+   "lineages": [
+    {
+     "name": "all books",
+     "from": [
+      "c24a1c60b69ff1e5b42f57aa49a7b4c69bd52e29",
+      "eb19f1133731af332024ddcfe759b8348696331f"
+     ],
+     "to": "pipeline/cleanup_history_orphans.py",
+     "blob": "f7979d00a7b75ee448690e093db38fd705baaf4e"
+    }
+   ],
+   "with": [
+    {
+     "file": "pipeline/archive_gone.py",
+     "to": "pipeline/archive_gone.py",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
+     "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
   }
