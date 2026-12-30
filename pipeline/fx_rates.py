@@ -14,7 +14,9 @@
 #  in it (ARS, CLP, COP, PEN): Yahoo's daily close of USD<CCY>=X. A rate that suddenly differs by half from the one on file is not
 #  taken (a bad print), and one that can't be read keeps its last value for KEEP_DAYS. Every rate has its date and its source.
 #
-#    python pipeline/fx_rates.py      looks again when the file is older than EVERY_H hours, else does nothing
+#    python pipeline/fx_rates.py      looks again when the file is older than EVERY_H hours, else does nothing. z410: after AGAIN_MIN
+#                                     minutes when a currency this book needs is missing (12-30 18:30 ET: Yahoo's answer for
+#                                     TRAPP2-5 lacked ARS, TRAPP2-4's twenty seconds later had it)
 #  Never fails the pass. TRAPP2-1 writes its own file (every 15 minutes) and is left alone. tests/test_fx_rates.py: no network.
 # ============================================================
 import json
@@ -30,7 +32,7 @@ MASTER = ROOT / "data" / "master.json"
 OUT = ROOT / "data" / "fx" / "rates.json"
 OWNER = (os.environ.get("VALUATIO_OWNER") or os.environ.get("GITHUB_REPOSITORY_OWNER") or "TheMostLocal").strip()
 OFFICIAL = f"https://raw.githubusercontent.com/{OWNER}/TRAPP2-ANALYTICS/main/data/fx/official.json"
-EVERY_H = 4
+EVERY_H, AGAIN_MIN = 4, 25
 KEEP_DAYS = 10
 SUBUNIT = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ZAC": "ZAR", "ILA": "ILS", "ILa": "ILS", "USX": "USD", "USd": "USD"}      # quoted in hundredths; the rate is the main unit's
 
@@ -132,10 +134,10 @@ def build(off, prev, need, ask=None, today=None):
 def main():
     if os.environ.get("GITHUB_REPOSITORY", "").endswith("/TRAPP2-1") or not MASTER.exists():
         return 0
-    prev = read(OUT)
+    prev, need = read(OUT), needed(read(MASTER))
     try:
         age = datetime.now(timezone.utc) - datetime.fromisoformat(str((prev or {}).get("asOf")).replace("Z", "+00:00"))
-        if timedelta(0) <= age < timedelta(hours=EVERY_H):
+        if timedelta(0) <= age < (timedelta(minutes=AGAIN_MIN) if need - set((prev or {}).get("rates") or {}) else timedelta(hours=EVERY_H)):
             return 0
     except (ValueError, TypeError):
         pass
@@ -144,7 +146,6 @@ def main():
     except Exception as e:                                           # noqa: BLE001
         off = None
         log(f"the official rates couldn't be read ({type(e).__name__}: {str(e)[:80]})")
-    need = needed(read(MASTER))
     doc, notes = build(off, prev, need, yahoo)
     for x in notes:
         log(x)
