@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # intraday_loop.sh - ONE Actions job writes the whole session's 15-minute tape (z115).
-# Shared: TRAPP2-CORE's copy runs in every book (TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3, TRAPP2-4 - the workflow copies
+# Shared: TRAPP2-CORE's copy runs in every book (TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3, TRAPP2-4 to -6 - the workflow copies
 # it over the book's own before starting); TRAPP2-4 keeps a copy for when CORE can't be checked out (z189: leave the
 # books' copies as they are - committing a file CORE overlays into a book while its loop runs leaves that file "locally
 # changed" in the running job, so its merges, and with them its pushes, fail until the job ends).
@@ -223,7 +223,10 @@ commit_push() {
   if git diff --staged --quiet; then echo "no quote changes"; return 0; fi
   git commit -q -m "$1"
   for k in 1 2 3 4 5; do
-    if git push -q origin "HEAD:$BRANCH"; then echo "pushed (attempt $k)"; return 0; fi
+    # z379: path-walk = git pairs each file with its OWN earlier version. Without it a push pairs files by a short hash of the
+    # name; hundreds of data/history/<T>.json share one, so each was stored whole though one row had changed (TRAPP2-4 12-30:
+    # one history commit 20.6 MB, with this 0.1 MB). An older Git ignores the setting.
+    if git -c pack.usePathWalk=true push -q origin "HEAD:$BRANCH"; then echo "pushed (attempt $k)"; return 0; fi
     echo "push rejected - reconciling (ours wins for OUR files)"
     git fetch -q origin "$BRANCH"
     base=$(git merge-base HEAD "origin/$BRANCH" 2>/dev/null || true)

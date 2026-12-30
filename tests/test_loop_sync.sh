@@ -92,6 +92,8 @@ commit_push "Quotes + intraday tape" >/dev/null 2>&1
 check "5 a failed pass is counted" "$PUSH_FAILED_PASSES" "1"
 grep -q 'if \[ "\$PUSH_FAILED_PASSES" -gt 0 \]; then' "$LOOP" && grep -q '^  exit 1$' "$LOOP" && ok "5 the job ends red when a pass failed" || bad "5 no red ending"
 git remote set-url origin "$W/origin.git"
+# z379: every push of the loop packs each file against its own earlier version (the repos grew ~250 MB a week without it)
+check "5 every push is a path-walk push" "$(grep -c 'git .*push -q origin' "$LOOP")" "$(grep -c 'git -c pack.usePathWalk=true push -q origin' "$LOOP")"
 
 # 6. this script survives its own file being put back while bash reads it (git writes a new file)
 cd "$W/job"
