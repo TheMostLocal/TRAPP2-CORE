@@ -48,7 +48,8 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 UTC = timezone.utc
-BOOKS = ("TRAPP2", "TRAPP2-1", "TRAPP2-2", "TRAPP2-3", "TRAPP2-4")
+BOOKS = ("TRAPP2", "TRAPP2-1", "TRAPP2-2", "TRAPP2-3", "TRAPP2-4", "TRAPP2-5", "TRAPP2-6")
+NEW_BOOKS = ("TRAPP2-5", "TRAPP2-6")  # z377: TRAPP2-4 split over three repos - not waited for before their first Nightly
 LEAD = timedelta(minutes=10)          # a run created this long before a slot still counts for it
 NIGHTLY_MSG = "Nightly equities refresh"
 # z218: TRAPP2-1 - the local runner's manifest on the mirror (the same public bucket as t21_mirror.py; T21_MIRROR=off ->
@@ -79,6 +80,10 @@ TABLE = {
         S("supabase-sync.yml", ["*:20"], tz="UTC", days="daily", late=30),
         S("ticker-snapshot-sync.yml", ["*:30"], tz="UTC", days="daily", late=30),
         S("warning.yml", ["09:20", "18:40"], days="weekdays", late=240),     # z196: early warning (light - a late start just runs again)
+        # z336: the news store (Supabase news_articles), the whole book - every 2 h on weekdays, once on weekends. A late
+        # start just runs again (upserts, nothing committed); late 100: a slot never overlaps the next.
+        S("news.yml", ["07:15", "09:15", "11:15", "13:15", "15:15", "17:15", "19:15"], days="weekdays", late=100),
+        S("news.yml", ["11:15"], days="sat,sun", late=240),
         # z201: today's trends - every 30 min in the session (0945 the first read after the open ... 1615 / 1645 the
         # official close), 1845 once more for late member closes. Light: a late cron start just runs again (no commit
         # when nothing changed). late 25: a slot never overlaps the next.
@@ -110,6 +115,15 @@ TABLE = {
     "TRAPP2-4": [
         S("nightly.yml", ["01:07"], tz="UTC", late=540),
         S("midday.yml", ["08:14", "11:39"]),
+    ],
+    # z377: TRAPP2-4 split over three repos - the same jobs, a quarter of an hour (Nightly) and three minutes (mid-day) apart
+    "TRAPP2-5": [
+        S("nightly.yml", ["01:22"], tz="UTC", late=540),
+        S("midday.yml", ["08:17", "11:42"]),
+    ],
+    "TRAPP2-6": [
+        S("nightly.yml", ["01:37"], tz="UTC", late=540),
+        S("midday.yml", ["08:20", "11:45"]),
     ],
 }
 
@@ -328,10 +342,24 @@ def t21_nightly(slot, now):
     return "pending"
 
 
+def nightly_started(owner, book):
+    """z377: has a new book's Nightly committed at all? False = not yet (no such repo, an empty one, or no Nightly among the
+    last 100 commits of its master.json), True, or None (can't tell)."""
+    jq = f'[.[] | select(.commit.message | startswith("{NIGHTLY_MSG}"))] | length'
+    out, err = gh(["api", f"repos/{owner}/{book}/commits?path=data/master.json&per_page=100", "--jq", jq])
+    if out is None:
+        return False if any(f"HTTP {c}" in err for c in (404, 409)) else None      # 409: GitHub's answer for an empty repo
+    try:
+        return int(out.strip() or "0") > 0
+    except ValueError:
+        return None
+
+
 def nightlies_pending(slot, st, now=None):
     """Books whose Nightly hasn't committed since 6 h before the slot (after the close). Unreadable counts as pending;
     a book seen fresh is remembered for the slot (st), so later passes only ask about the rest. z218: TRAPP2-1 (on the
-    owner's computer) is read from its runner's manifest - not waited for while the runner is quiet."""
+    owner's computer) is read from its runner's manifest - not waited for while the runner is quiet. z377: a new book is not
+    waited for before its first Nightly."""
     owner = repo_full().split("/")[0] or "TheMostLocal"
     since = iso(slot - timedelta(hours=6))
     now = now or now_utc()
@@ -361,6 +389,8 @@ def nightlies_pending(slot, st, now=None):
             n = -1
         if n > 0:
             st.put(key, "fresh")
+        elif b in NEW_BOOKS and nightly_started(owner, b) is False:
+            print(f"ontime: {b} has no Nightly yet - not waiting for it")
         else:
             pending.append(b if n == 0 else f"{b} (unreadable)")
     return pending

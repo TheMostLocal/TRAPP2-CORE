@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # intraday_loop.sh - ONE Actions job writes the whole session's 15-minute tape (z115).
-# Shared: TRAPP2-CORE's copy runs in every book (TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3, TRAPP2-4 - the workflow copies
+# Shared: TRAPP2-CORE's copy runs in every book (TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3, TRAPP2-4 to -6 - the workflow copies
 # it over the book's own before starting); TRAPP2-4 keeps a copy for when CORE can't be checked out (z189: leave the
 # books' copies as they are - committing a file CORE overlays into a book while its loop runs leaves that file "locally
 # changed" in the running job, so its merges, and with them its pushes, fail until the job ends).

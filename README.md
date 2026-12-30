@@ -1,6 +1,7 @@
 # TRAPP2-CORE — the shared pipeline (z158)
 
 One copy of every script the four book repos (TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3) used to carry byte-identical.
+(z377: the books are TRAPP2, TRAPP2-1, TRAPP2-2, TRAPP2-3, TRAPP2-4, TRAPP2-5 and TRAPP2-6; at most 800 tickers each.)
 Each book's workflows check this repo out at `_core/` and copy `pipeline/` over their own before running, so a fix
 ships **once**. If this repo can't be checked out, the books fall back to their own copies — nothing stops.
 
