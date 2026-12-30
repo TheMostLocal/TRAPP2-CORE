@@ -31,7 +31,7 @@ jobs:
           for f in append_intraday_snapshot.py archive_gone.py build_history.py classify_regime.py cleanup_history_orphans.py \
                    compute_signals.py compute_transitions.py fetch_ceo_tracker.py fetch_company_facts.py \
                    fetch_etf_holdings.py fetch_history.py fetch_intraday_bars.py fetch_quotes_fast.py company_identity.py feeds.py \
-                   human_corrections.py intraday_loop.sh intraday_session.py merge_manifest.py \
+                   human_corrections.py intraday_loop.sh intraday_session.py merge_manifest.py take_tickers.py fx_rates.py \
                    alpaca_data.py supabase_live.py lib/__init__.py; do
             [ -f "pipeline/$f" ] || { echo "::error::missing pipeline/$f"; exit 1; }
           done
@@ -46,6 +46,10 @@ jobs:
         run: |
           python -c "import json; json.load(open('pipeline/feeds.json'))"
           python tests/test_feeds.py
+      - name: An accepted ticker goes into its book's list by itself, and no line of Collin's is ever lost (z405)
+        run: python tests/test_take_tickers.py
+      - name: Every book keeps the exchange rates its Nightly needs (z408)
+        run: python tests/test_fx_rates.py
       - name: A dropped ticker's files are set aside, never deleted (z373)
         run: python tests/test_archive_gone.py
       - name: TRAPP2-1 updater (z271) - the tables match the payloads and every known version is classified

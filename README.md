@@ -44,6 +44,24 @@ has, or the session the row itself showed (`bar_date`). Ordinary days are writte
 again keeps the close an earlier pass found (`closeyest_date`; history first, else the row's own) - TRAPP2-1's US indices
 on 12-23 took 12-21's close on some passes (^IXIC -0.28 % on the tape while it was ~+0.8 %).
 
+**An accepted ticker goes into its book's list by itself (z405).** Collin presses Accept in Review on a company the news
+names and no book has; TRAPP2-ANALYTICS `pipeline/news_tickers.py` records it with the book it belongs in
+(`data/intake/decisions.json`, the split's sector rule, at most 800 a book). Before its quotes, every pass of the loop runs
+`pipeline/take_tickers.py`: a symbol meant for this book that no book lists becomes the last line of `data/tickers.txt`,
+`SKHY  # accepted in Review 2026-12-30 (z405)`, and the same pass builds its row. Taken back in Review, the line is commented
+out again (never deleted), unless a trader still holds the company. Only lines with the mark `(z405)` are ever changed: every
+other line is Collin's. It writes through GitHub's API against the version it has just read, so a save of his in the same
+minute always wins; the loop itself never commits the list. `TAKE_TICKERS=0` in a book's workflow turns it off,
+`TAKE_DRY=1` only says what it would do. `tests/test_take_tickers.py`, case 7 of `tests/test_loop_sync.sh`.
+
+**Every book keeps the exchange rates its Nightly needs (z408).** `fetch_data.py` in each book reads the book's own
+`data/fx/rates.json` when there is one, else TRAPP2-1's on GitHub, which has been gone since 11-24: 226 foreign companies had no
+price-to-book, price-to-sales or EV ratio from that day on (TRAPP2-4: 0 rows on 11-23, 176 on 11-25). The loop now runs
+`pipeline/fx_rates.py` before the quotes. Every four hours it writes that file from TRAPP2-ANALYTICS `data/fx/official.json`
+(the ECB's reference rates) and, for the few currencies that aren't in there, Yahoo's daily close. The books' own fallback in
+`fetch_data.py` (`_close_of`) can't work for more than one currency at a time; fix it with the next change there.
+`tests/test_fx_rates.py`.
+
 ## TRAPP2-1 (z271) — `t21/`
 
 GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,

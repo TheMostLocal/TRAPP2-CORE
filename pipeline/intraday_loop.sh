@@ -144,7 +144,20 @@ full_fetch() {
   FETCH_BUDGET_MIN="${LOOP_FULL_FETCH_MIN:-12}" python pipeline/fetch_data.py
 }
 
+# z405: a ticker Collin accepted in Review goes into its book's data/tickers.txt by itself (pipeline/take_tickers.py writes it
+# through GitHub's API, so this loop never commits the list and a save of his always wins). Exit 10: the list on GitHub
+# changed - bring it here first, so this pass already builds the new row. Anything else changes nothing.
+take_tickers() {
+  [ -f pipeline/take_tickers.py ] || return 0
+  local rc=0
+  timeout 120 python pipeline/take_tickers.py || rc=$?
+  if [ "$rc" -eq 10 ]; then sync_origin; fi
+  return 0
+}
+
 one_pass() {
+  take_tickers
+  timeout 120 python pipeline/fx_rates.py || true          # z408: the exchange rates this book's Nightly turns foreign statements into USD with
   python pipeline/fetch_quotes_fast.py || full_fetch || echo "::warning::quote fetch failed this pass"
   python pipeline/human_corrections.py master || true
   python pipeline/compute_signals.py || true
@@ -218,7 +231,7 @@ drain_slots() {
 
 PUSH_FAILED_PASSES=0
 commit_push() {
-  OWN="data/master.csv data/master.json data/intraday data/bars data/signals.json data/regime_current.json data/regime_history.json"
+  OWN="data/master.csv data/master.json data/intraday data/bars data/signals.json data/regime_current.json data/regime_history.json data/fx"
   for f in $OWN; do [ -e "$f" ] && git add -A "$f"; done          # one missing path must not block the rest
   if git diff --staged --quiet; then echo "no quote changes"; return 0; fi
   git commit -q -m "$1"

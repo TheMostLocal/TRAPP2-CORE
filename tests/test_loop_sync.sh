@@ -13,7 +13,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 git config --global init.defaultBranch main
 git config --global advice.detachedHead false
 fn() { awk -v n="$1" '$0 ~ "^"n"\\(\\) \\{" {p=1} p {print} p && $0=="}" {exit}' "$LOOP"; }
-for f in core_overlay pipeline_to_head own_over_origin sync_origin commit_push; do
+for f in core_overlay pipeline_to_head own_over_origin sync_origin commit_push take_tickers one_pass; do
   s=$(fn "$f"); [ -n "$s" ] || { echo "FAIL: no $f() in $LOOP"; exit 1; }; eval "$s"
 done
 eval "$(grep -m1 '^PUSH_FAILED_PASSES=' "$LOOP")"
@@ -107,5 +107,37 @@ pipeline_to_head
 echo go > "$W/go"; wait "$pid"
 check "6 the running script went on as it was" "$(tail -1 "$W/ran.txt")" "second: the running copy"
 check "6 the book's own copy is back on disk" "$(cat pipeline/intraday_loop.sh)" "# the book's loop"
+
+# 7. z405: an accepted ticker - take_tickers.py puts the line on GitHub and says 10; the pass has it before the quotes run, a line
+#    Collin saved meanwhile is there too, and what the pass commits never holds the list
+mkdir -p "$W/bin"; echo "z405" > "$W/core/pipeline/take_tickers.py"; : > "$W/calls.txt"
+cat > "$W/bin/python" <<PY
+#!/usr/bin/env bash
+case "\$1" in
+  pipeline/take_tickers.py) [ -f "$W/rc" ] || exit 0
+    rm -rf "$W/api"; git clone -q "$W/origin.git" "$W/api"; cd "$W/api"; printf 'HIS\nSKHY  # accepted in Review 2026-12-30 (z405)\n' >> data/tickers.txt
+    git commit -qam "tickers: + SKHY"; git push -q origin HEAD:main; exit "\$(cat "$W/rc")" ;;
+  *) echo "\$(basename "\$1") \$(tail -1 data/tickers.txt)" >> "$W/calls.txt" ;;
+esac
+PY
+chmod +x "$W/bin/python"; PATH="$W/bin:$PATH"
+live_push() { :; }; full_fetch() { :; }
+pr data/tickers.txt="ABEV"
+sync_origin >/dev/null 2>&1; core_overlay
+one_pass >/dev/null 2>&1
+check "7 no new ticker: the pass runs as before" "$(grep -m1 fetch_quotes_fast "$W/calls.txt")" "fetch_quotes_fast.py ABEV"
+: > "$W/calls.txt"; echo 10 > "$W/rc"
+printf 't,price\nAAPL,7\n' > "$W/next.csv"
+one_pass >/dev/null 2>&1
+check "7 the new line is here before the quotes" "$(grep -m1 fetch_quotes_fast "$W/calls.txt")" "fetch_quotes_fast.py SKHY  # accepted in Review 2026-12-30 (z405)"
+check "7 ... with what he saved meanwhile" "$(sed -n 2p data/tickers.txt)" "HIS"
+check "7 CORE's scripts are back after the sync" "$(cat pipeline/take_tickers.py)" "z405"
+# a pass that has to merge: the remote's list stays whole
+rm -f "$W/rc"; pr data/tickers.txt="$(printf 'ABEV\nHIS\nSKHY  # accepted in Review 2026-12-30 (z405)\nNEXT')"
+cp "$W/next.csv" data/master.csv
+out=$(commit_push "Quotes + intraday tape" 2>&1)
+check "7 a push that meets a newer list keeps it" "$(show data/tickers.txt)" "NEXT"
+check "7 ... and lands the pass" "$(show data/master.csv)" "AAPL,7"
+echo 1 > "$W/rc"; one_pass >/dev/null 2>&1 && ok "7 a failure of it never stops the pass" || bad "7 a failure stopped the pass"
 
 [ "$FAILS" -eq 0 ] && echo "test_loop_sync: all passed" || { echo "test_loop_sync: $FAILS failed"; exit 1; }
