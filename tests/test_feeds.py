@@ -204,6 +204,47 @@ class TestAlpacaPlan(unittest.TestCase):
         self.assertEqual([c[4] for c in self.calls[2:]], ["sip"], "no IEX request on a real-time plan")
 
 
+class TestClosingPrice(unittest.TestCase):
+    """z353: the day's close is the close - no after-hours trade, no bar nothing traded in, no split read as a crash."""
+    def setUp(self):
+        self.saved = (alpaca_data._bars, alpaca_data._snapshots, alpaca_data._get, alpaca_data.enabled)
+        alpaca_data.enabled = lambda: True
+
+    def tearDown(self):
+        alpaca_data._bars, alpaca_data._snapshots, alpaca_data._get, alpaca_data.enabled = self.saved
+        feeds._cache.clear()
+
+    def price(self, utc, trade_utc, trade=23.0, sip=25.23, day="2026-12-10", vol=9e6):
+        bar = lambda d, c, v: {"t": f"{d}T05:00:00Z", "o": 25.3, "h": 25.6, "l": 25.0, "c": c, "v": v}
+        alpaca_data._bars = lambda *a: {"GME": [bar("2026-12-09", 25.33, 8e6), bar(day, sip, vol)]}
+        alpaca_data._snapshots = lambda syms, feed="iex": {"GME": {"latestTrade": {"p": trade, "t": f"{day}T{trade_utc}Z"}}}
+        h, m = utc.split(":")
+        with Env(**CLEAN):
+            out = alpaca_data.daily(["GME"], now=datetime(2026, 12, int(day[-2:]), int(h), int(m), tzinfo=timezone.utc))
+        return out["GME"][-1][4] if out else None
+
+    def test_the_latest_trade_counts_only_in_the_session(self):
+        self.assertEqual(self.price("20:30", "20:29:50", trade=25.40), 25.40)          # 15:30 ET: the trade a few seconds ago
+        self.assertEqual(self.price("20:59", "20:43:30", trade=25.40), 25.40)
+        self.assertEqual(self.price("20:30", "14:29:59", trade=99), 25.23, "a pre-market trade is not the session's")
+        self.assertEqual(self.price("21:05", "21:04:00"), 25.23)                       # 16:05, the report is out: the close, not $23.00
+        self.assertEqual(self.price("21:02", "20:59:58", trade=25.24), 25.23, "the auction, not IEX's last trade before it")
+        self.assertEqual(self.price("22:00", "21:58:00"), 25.23)
+        self.assertEqual(self.price("18:30", "18:29:00", trade=99, day="2026-12-24"), 25.23, "13:30 on a half day is after the bell")
+        self.assertEqual(self.price("17:30", "17:29:00", trade=25.5, day="2026-12-24"), 25.5)
+
+    def test_a_bar_nothing_traded_in_goes_to_the_next_source(self):
+        self.assertIsNone(self.price("22:00", "21:58:00", vol=0))
+
+    def test_daily_bars_are_split_adjusted_and_five_minute_bars_are_not(self):
+        asked = []
+        alpaca_data._bars = self.saved[0]
+        alpaca_data._get = lambda path, params, tries=4: asked.append((params["timeframe"], params["adjustment"])) or {"bars": {}}
+        alpaca_data._bars(["NVDA"], "1Day", "a", "b", "sip")
+        alpaca_data._bars(["NVDA"], "5Min", "a", "b", "sip")
+        self.assertEqual(asked, [("1Day", "split"), ("5Min", "raw")])
+
+
 class TestFetchers(unittest.TestCase):
     """The shipped setting gives the same frames as the pre-z273 code, and the pass leaves a record."""
 

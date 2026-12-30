@@ -64,14 +64,16 @@ def _get(path, params, tries=4):
 
 
 def _bars(symbols, timeframe, start, end, feed):
-    """{yahoo symbol: [bar dicts]} - multi-symbol, every page."""
+    """{yahoo symbol: [bar dicts]} - multi-symbol, every page. z353: daily bars come split-adjusted, so on a split's first
+    day the close before it is on the new footing (raw, a 10-for-1 read as a 90 % fall all day); today's 5-minute bars raw."""
+    adj = "split" if timeframe == "1Day" else "raw"
     out = {}
     for i in range(0, len(symbols), BATCH):
         chunk = [_a(s) for s in symbols[i:i + BATCH]]
         token = None
         while True:
             p = {"symbols": ",".join(chunk), "timeframe": timeframe, "start": start, "end": end, "limit": 10000,
-                 "adjustment": "raw", "feed": feed, "sort": "asc"}
+                 "adjustment": adj, "feed": feed, "sort": "asc"}
             if token:
                 p["page_token"] = token
             j = _get("/v2/stocks/bars", p)
@@ -106,6 +108,36 @@ def plan():
         return {"plan": "free", "sipDelayMin": 16, "latest": "iex"}
 
 
+def session_utc(now):
+    """z353: (open, close) in UTC of the session on `now`'s Eastern date - 13:00 ET on a half day - or None when the market
+    is closed that day. The tape's own calendar; 09:30-16:00 on weekdays when it can't be read."""
+    try:
+        from append_intraday_snapshot import _et_now, session_for
+        et = _et_now(now)
+        trading, close_min, _ = session_for(et)
+    except Exception:
+        from zoneinfo import ZoneInfo
+        et = now.astimezone(ZoneInfo("America/New_York"))
+        trading, close_min = et.weekday() < 5, 960
+    if not trading:
+        return None
+    at = lambda m: et.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0).astimezone(timezone.utc)
+    return at(570), at(close_min or 960)
+
+
+def last_price(snap, day, end, now, ses):
+    """z353: the trade that brings today's daily bar forward, or None to leave the bar alone. In the session: the latest
+    trade, when it is newer than `end`. After the bell the consolidated bar speaks for itself: it holds the closing auction
+    two minutes later (AAPL on 12-29 at 1602 ET: 98 % of the day's volume), while an after-hours trade became the day's
+    close and the day's move until 1715 ET (GameStop on 12-10 after its report: $23.00, -9.2 %; it had closed at $25.23,
+    -0.4 %). ses: session_utc(now)."""
+    lt = (snap or {}).get("latestTrade") or {}
+    if not ses or now >= ses[1] or not (lt.get("p") and lt.get("t")) or str(lt["t"])[:10] != day:
+        return None
+    at = _ts(lt["t"])
+    return float(lt["p"]) if at > end and ses[0] <= at < ses[1] else None
+
+
 def daily(symbols, now=None):
     now = now or datetime.now(timezone.utc)
     syms = [s for s in symbols if eligible(s)]
@@ -120,18 +152,20 @@ def daily(symbols, now=None):
         snap = _snapshots(syms, pl["latest"])
     except Exception:
         pass
-    out = {}
+    out, ses = {}, session_utc(now)
     for s, rows in bars.items():
         # daily bars are stamped at the session's midnight (ET) in UTC - the date part is the session date
         rows = [(str(b["t"])[:10], float(b["o"]), float(b["h"]), float(b["l"]), float(b["c"]), float(b.get("v") or 0))
                 for b in rows if b.get("c") is not None]
         if not rows:
             continue
-        lt = (snap.get(s) or {}).get("latestTrade") or {}
-        if lt.get("p") and lt.get("t") and str(lt["t"])[:10] == rows[-1][0] and _ts(lt["t"]) > _ts(end):
+        if not rows[-1][5]:
+            continue                                           # z353: a bar nothing traded in is not a price (STEM, moved to
+        #                                                        OTC: $0.7701 for days while it traded at $0.665) - Yahoo's turn
+        p = last_price(snap.get(s), rows[-1][0], _ts(end), now, ses)
+        if p:
             d, o, h, l, c, v = rows[-1]
-            p = float(lt["p"])
-            rows[-1] = (d, o, max(h, p), min(l, p), p, v)      # today's bar brought up to the latest IEX trade
+            rows[-1] = (d, o, max(h, p), min(l, p), p, v)      # today's bar brought up to the latest trade of the session
         out[s] = rows[-6:]
     return out
 
