@@ -49,7 +49,7 @@
     {
      "file": "pipeline/archive_gone.py",
      "to": "pipeline/archive_gone.py",
-     "blob": "88263234c369360ac63745da5f1144b7724fbca4",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
      "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
@@ -94,7 +94,7 @@
     {
      "file": "pipeline/archive_gone.py",
      "to": "pipeline/archive_gone.py",
-     "blob": "88263234c369360ac63745da5f1144b7724fbca4",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
      "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
@@ -226,7 +226,7 @@
     {
      "file": "pipeline/archive_gone.py",
      "to": "pipeline/archive_gone.py",
-     "blob": "88263234c369360ac63745da5f1144b7724fbca4",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
      "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
@@ -250,7 +250,7 @@
     {
      "file": "pipeline/archive_gone.py",
      "to": "pipeline/archive_gone.py",
-     "blob": "88263234c369360ac63745da5f1144b7724fbca4",
+     "blob": "bffb0640ca4d83e6eba0cca0f510213d5debce65",
      "what": "z373 - sets a dropped ticker's files aside in data/archive/ instead of deleting them (stdlib only)"
     }
    ]
