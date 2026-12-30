@@ -125,6 +125,14 @@ def test_main_from_end_to_end():
             assert fx.main() == 0 and fx.OUT.read_text() == was                                    # GitHub down: the file stays, the next pass asks again
             fx.official = lambda: OFF
             assert fx.main() == 0 and fx.OUT.read_text() != was
+            # z410: a currency this book needs is missing: asked again after 25 minutes, not after four hours
+            d = json.loads(was)
+            del d["rates"]["ARS"]
+            for minutes, again in ((10, False), (fx.AGAIN_MIN + 1, True)):
+                d["asOf"] = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fx.OUT.write_text(json.dumps(d))
+                n = len(calls)
+                assert fx.main() == 0 and (len(calls) > n) == again and ("ARS" in json.loads(fx.OUT.read_text())["rates"]) == again, minutes
             fx.OUT.write_text("{ half a file")
             assert fx.main() == 0 and "TWD" in json.loads(fx.OUT.read_text())["rates"]
     finally:
