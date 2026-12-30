@@ -44,6 +44,16 @@ has, or the session the row itself showed (`bar_date`). Ordinary days are writte
 again keeps the close an earlier pass found (`closeyest_date`; history first, else the row's own) - TRAPP2-1's US indices
 on 12-23 took 12-21's close on some passes (^IXIC -0.28 % on the tape while it was ~+0.8 %).
 
+**An accepted ticker goes into its book's list by itself (z405).** Collin presses Accept in Review on a company the news
+names and no book has; TRAPP2-ANALYTICS `pipeline/news_tickers.py` records it with the book it belongs in
+(`data/intake/decisions.json`, the split's sector rule, at most 800 a book). Before its quotes, every pass of the loop runs
+`pipeline/take_tickers.py`: a symbol meant for this book that no book lists becomes the last line of `data/tickers.txt`,
+`SKHY  # accepted in Review 2026-12-30 (z405)`, and the same pass builds its row. Taken back in Review, the line is commented
+out again (never deleted), unless a trader still holds the company. Only lines with the mark `(z405)` are ever changed: every
+other line is Collin's. It writes through GitHub's API against the version it has just read, so a save of his in the same
+minute always wins; the loop itself never commits the list. `TAKE_TICKERS=0` in a book's workflow turns it off,
+`TAKE_DRY=1` only says what it would do. `tests/test_take_tickers.py`, case 7 of `tests/test_loop_sync.sh`.
+
 ## TRAPP2-1 (z271) — `t21/`
 
 GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,
