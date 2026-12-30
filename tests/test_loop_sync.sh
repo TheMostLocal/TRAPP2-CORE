@@ -125,11 +125,11 @@ live_push() { :; }; full_fetch() { :; }
 pr data/tickers.txt="ABEV"
 sync_origin >/dev/null 2>&1; core_overlay
 one_pass >/dev/null 2>&1
-check "7 no new ticker: the pass runs as before" "$(head -1 "$W/calls.txt")" "fetch_quotes_fast.py ABEV"
+check "7 no new ticker: the pass runs as before" "$(grep -m1 fetch_quotes_fast "$W/calls.txt")" "fetch_quotes_fast.py ABEV"
 : > "$W/calls.txt"; echo 10 > "$W/rc"
 printf 't,price\nAAPL,7\n' > "$W/next.csv"
 one_pass >/dev/null 2>&1
-check "7 the new line is here before the quotes" "$(head -1 "$W/calls.txt")" "fetch_quotes_fast.py SKHY  # accepted in Review 2026-12-30 (z405)"
+check "7 the new line is here before the quotes" "$(grep -m1 fetch_quotes_fast "$W/calls.txt")" "fetch_quotes_fast.py SKHY  # accepted in Review 2026-12-30 (z405)"
 check "7 ... with what he saved meanwhile" "$(sed -n 2p data/tickers.txt)" "HIS"
 check "7 CORE's scripts are back after the sync" "$(cat pipeline/take_tickers.py)" "z405"
 # a pass that has to merge: the remote's list stays whole

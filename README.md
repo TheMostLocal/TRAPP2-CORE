@@ -54,6 +54,14 @@ other line is Collin's. It writes through GitHub's API against the version it ha
 minute always wins; the loop itself never commits the list. `TAKE_TICKERS=0` in a book's workflow turns it off,
 `TAKE_DRY=1` only says what it would do. `tests/test_take_tickers.py`, case 7 of `tests/test_loop_sync.sh`.
 
+**Every book keeps the exchange rates its Nightly needs (z408).** `fetch_data.py` in each book reads the book's own
+`data/fx/rates.json` when there is one, else TRAPP2-1's on GitHub, which has been gone since 11-24: 226 foreign companies had no
+price-to-book, price-to-sales or EV ratio from that day on (TRAPP2-4: 0 rows on 11-23, 176 on 11-25). The loop now runs
+`pipeline/fx_rates.py` before the quotes. Every four hours it writes that file from TRAPP2-ANALYTICS `data/fx/official.json`
+(the ECB's reference rates) and, for the few currencies that aren't in there, Yahoo's daily close. The books' own fallback in
+`fetch_data.py` (`_close_of`) can't work for more than one currency at a time; fix it with the next change there.
+`tests/test_fx_rates.py`.
+
 ## TRAPP2-1 (z271) — `t21/`
 
 GitHub disabled TRAPP2-1 on 11-24, so no pull request reaches it. Its jobs run on the owner's laptop (the local runner,

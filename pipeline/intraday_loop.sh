@@ -157,6 +157,7 @@ take_tickers() {
 
 one_pass() {
   take_tickers
+  timeout 120 python pipeline/fx_rates.py || true          # z408: the exchange rates this book's Nightly turns foreign statements into USD with
   python pipeline/fetch_quotes_fast.py || full_fetch || echo "::warning::quote fetch failed this pass"
   python pipeline/human_corrections.py master || true
   python pipeline/compute_signals.py || true
@@ -230,7 +231,7 @@ drain_slots() {
 
 PUSH_FAILED_PASSES=0
 commit_push() {
-  OWN="data/master.csv data/master.json data/intraday data/bars data/signals.json data/regime_current.json data/regime_history.json"
+  OWN="data/master.csv data/master.json data/intraday data/bars data/signals.json data/regime_current.json data/regime_history.json data/fx"
   for f in $OWN; do [ -e "$f" ] && git add -A "$f"; done          # one missing path must not block the rest
   if git diff --staged --quiet; then echo "no quote changes"; return 0; fi
   git commit -q -m "$1"
